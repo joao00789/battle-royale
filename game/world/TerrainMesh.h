@@ -15,9 +15,9 @@ struct TerrainChunkData {
 // Terreno dividido em blocos de 80 m (para descartar os que estao fora da tela)
 std::vector<TerrainChunkData> buildTerrainChunks(const World& world);
 
-// Malha do mar: x, y, z, profundidade (negativa em terra)
+// Malha do mar: x, y, z, profundidade (negativa em terra), inclinacao do fundo
 struct WaterData {
-    std::vector<float> vertices;  // 4 floats por vertice
+    std::vector<float> vertices;  // 5 floats por vertice
     std::vector<uint32_t> indices;
 };
 WaterData buildWater();

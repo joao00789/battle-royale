@@ -1,5 +1,6 @@
 #pragma once
 #include "camera/Camera.h"
+#include "world/World.h"
 #include "math/Math.h"
 
 namespace br {
@@ -7,7 +8,7 @@ namespace br {
 // Camera em terceira pessoa que orbita ao redor do jogador.
 class OrbitCamera {
 public:
-    void update(float dt, const Vec3& playerPos, float deltaYaw, float deltaPitch);
+    void update(float dt, const Vec3& playerPos, float deltaYaw, float deltaPitch, const World* world = nullptr);
     CameraParams params() const;
     float yaw() const { return yaw_; }
     void setYaw(float y) { yaw_ = y; }

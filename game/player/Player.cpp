@@ -79,8 +79,8 @@ void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool 
         } else if (canStand(world, pos.x, pos.z + step.z, std::fabs(step.z))) {
             pos.z += step.z;
         }
-        resolveCollisions(world);
     }
+    resolveCollisions(world);  // todo frame (mesmo parado): nunca fica preso/dentro de pedra ou parede
 
     const bool wasGrounded = grounded_;
     bool jumped = false;

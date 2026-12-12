@@ -34,7 +34,7 @@ void GameScene::resize(int width, int height, float dp) {
 }
 
 void GameScene::buildMinimap() {
-    const int N = 160;
+    const int N = 224;
     minimapSize_ = N;
     minimap_.assign(size_t(N) * N * 4, 255);
     const float half = World::kSize * 0.5f;
@@ -69,7 +69,7 @@ void GameScene::buildMinimap() {
 void GameScene::update(float dt) {
     time_ += dt;
     TouchState in = controls_.consume();
-    camera_.update(dt, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
+    camera_.update(dt, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f, &world_);
     player_.update(dt, in.moveX, in.moveY, camera_.yaw(), in.jump, in.run, world_);
 }
 

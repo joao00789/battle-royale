@@ -5,16 +5,21 @@
 #include <map>
 #include "assets/ProceduralModels.h"
 #include "core/Log.h"
+#include "platform/Assets.h"
 
 namespace br {
 
 namespace {
 
-const Vec3 kFogColor(0.74f, 0.88f, 0.99f);
 const Vec3 kLightDir = normalize(Vec3(-0.45f, -0.75f, -0.35f));
-constexpr float kFogStart = 130.0f, kFogEnd = 330.0f;
+constexpr float kTreeLodDist = 70.0f;  // alem disso (distancia ao centro da celula) as arvores usam o modelo simples
+constexpr float kFogStart = 130.0f, kFogEnd = 360.0f;
 constexpr float kCellSize = 48.0f;
-constexpr int kGridN = 14;
+constexpr int kGridN = int(World::kSize / kCellSize) + 1;
+constexpr float kSkyFileHeight = 1088.0f, kSkyFullHeight = 2048.0f;  // o PNG guardado e a parte de cima da imagem original
+constexpr float kSkyVScale = kSkyFullHeight / kSkyFileHeight;
+const float kQualityDraw[3] = {0.55f, 0.8f, 1.0f};
+const float kQualityDetail[3] = {0.0f, 1.0f, 1.0f};
 
 const char* kWorldVS = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
@@ -59,14 +64,19 @@ uniform float uAlpha;
 out vec4 outColor;
 void main() {
     vec3 N = normalize(vNormal);
-    float half_ = dot(N, -uLightDir) * 0.5 + 0.5;
-    float lit = smoothstep(0.38, 0.66, half_);
-    vec3 light = mix(vec3(0.55, 0.60, 0.80), vec3(1.10, 1.03, 0.90), lit);
-    vec3 amb = mix(vec3(0.86, 0.86, 0.80), vec3(1.0, 1.02, 1.08), N.y * 0.5 + 0.5);
-    vec3 col = vColor * light * amb;
+    float h = dot(N, -uLightDir) * 0.5 + 0.5;
+    // cel-shading: 3 tons com borda suave (sombra azul-violeta, tom base, luz quente)
+    float s1 = smoothstep(0.40, 0.46, h);
+    float s2 = smoothstep(0.68, 0.74, h);
+    vec3 shade = mix(vec3(0.46, 0.55, 0.84), vec3(1.0), s1);
+    shade = mix(shade, vec3(1.08, 1.04, 0.94), s2);
+    vec3 amb = mix(vec3(0.90, 0.92, 0.88), vec3(1.0, 1.03, 1.08), N.y * 0.5 + 0.5);
+    vec3 col = vColor * shade * amb;
+    float luma = dot(col, vec3(0.299, 0.587, 0.114));
+    col = mix(vec3(luma), col, 1.08);  // cores mais vivas (anime)
     vec3 V = normalize(uCamPos - vWorld);
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-    col += rim * 0.10 * vec3(1.0, 0.95, 0.8) * lit;
+    float rim = smoothstep(0.55, 0.75, 1.0 - max(dot(N, V), 0.0));
+    col += rim * 0.10 * vec3(1.0, 0.96, 0.82) * s1;
     float fog = smoothstep(uFogStart, uFogEnd, length(vWorld - uCamPos));
     col = mix(col, uFogColor, fog);
     outColor = vec4(col, uAlpha);
@@ -76,49 +86,90 @@ void main() {
 const char* kWaterVS = R"(#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in float aDepth;
+layout(location = 2) in float aSlope;
 uniform mat4 uViewProj;
-uniform float uTime;
 out vec3 vWorld;
 out float vDepth;
+out float vSlope;
 void main() {
-    vec3 p = aPos;
-    p.y += 0.05 * sin(uTime * 1.2 + p.x * 0.15) + 0.04 * sin(uTime * 0.9 + p.z * 0.2);
-    vWorld = p;
-    vDepth = aDepth;
-    gl_Position = uViewProj * vec4(p, 1.0);
+    vWorld = aPos;
+    vSlope = aSlope;
+    vDepth = aDepth;  // profundidade exata = -altura do terreno (a malha da agua usa a mesma grade do terreno na costa)
+    gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 )";
 
+// Agua "desenhada": faixas de cor por profundidade, linhas de onda, brilhos em estrela, espuma em aneis na costa.
 const char* kWaterFS = R"(#version 300 es
 precision highp float;
 in vec3 vWorld;
 in float vDepth;
+in float vSlope;
 uniform float uTime;
 uniform vec3 uCamPos;
 uniform vec3 uLightDir;
 uniform vec3 uFogColor;
+uniform sampler2D uSkyTex;
+uniform float uHasTex;
+uniform float uVScale;
+uniform float uDetail;
 out vec4 outColor;
+const float PI = 3.14159265;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p) {
+    vec2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main() {
     float d = vDepth;
-    float t = clamp(d / 6.0, 0.0, 1.0);
-    vec3 shallow = vec3(0.42, 0.88, 0.82);
-    vec3 deep = vec3(0.05, 0.36, 0.62);
-    vec3 col = mix(shallow, deep, smoothstep(0.0, 1.0, sqrt(t)));
-    float w1 = sin(vWorld.x * 0.9 + uTime * 1.3) * sin(vWorld.z * 0.8 - uTime * 1.1);
-    float w2 = sin((vWorld.x + vWorld.z) * 0.5 + uTime * 0.8);
-    col += 0.04 * w1 + 0.03 * w2;
-    float band = 0.10 + 0.06 * sin(uTime * 1.2 + vWorld.x * 0.3 + vWorld.z * 0.2);
-    float foam = 1.0 - smoothstep(band * 0.4, band, d);
-    foam *= 0.65 + 0.35 * sin(vWorld.x * 2.1 + vWorld.z * 1.7 + uTime * 1.5);
-    col = mix(col, vec3(1.0), clamp(foam, 0.0, 1.0) * 0.9);
+    if (d < 0.0) discard;
+    vec2 p = vWorld.xz;
+    vec2 warp = vec2(vnoise(p * 0.07 + uTime * 0.05), vnoise(p * 0.07 + 11.0 - uTime * 0.04)) - 0.5;
+
+    // faixas de cor por profundidade (aquarela): raso turquesa -> meio -> fundo azul
+    float depthT = clamp(d / 7.0, 0.0, 1.0);
+    float bands = depthT * 3.0 + warp.x * 0.5;
+    float q = floor(bands);
+    float tq = clamp((q + smoothstep(0.42, 0.58, fract(bands))) / 3.0, 0.0, 1.0);
+    vec3 shallow = vec3(0.62, 0.96, 0.86), mid = vec3(0.16, 0.76, 0.86), deep = vec3(0.06, 0.40, 0.82);
+    vec3 col = mix(mix(shallow, mid, smoothstep(0.0, 0.5, tq)), deep, smoothstep(0.5, 1.0, tq));
+
+    // reflexo do ceu (so nas bordas de angulo rasante, em degraus suaves)
     vec3 V = normalize(uCamPos - vWorld);
-    vec3 n = normalize(vec3(0.12 * cos(vWorld.x * 1.3 + uTime), 1.0, 0.12 * cos(vWorld.z * 1.1 - uTime * 1.2)));
+    vec3 n = normalize(vec3(warp.x * 0.6, 1.0, warp.y * 0.6));
+    float fres = pow(1.0 - max(dot(n, V), 0.0), 4.0);
+    if (uHasTex > 0.5) {
+        vec3 r = reflect(-V, n);
+        vec2 suv = vec2(atan(r.z, r.x) / (2.0 * PI) + 0.5, min(acos(clamp(r.y, -1.0, 1.0)) / PI * uVScale, 1.0));
+        col = mix(col, textureLod(uSkyTex, suv, 3.0).rgb, clamp(fres * 0.85, 0.0, 0.55));
+    } else {
+        col = mix(col, vec3(0.75, 0.9, 1.0), clamp(fres * 0.6, 0.0, 0.4));
+    }
+
+    // linhas de onda brancas e brilhos
+    float ws = mix(0.34, 0.16, depthT);
+    float wv = sin((p.x * 0.8 + p.y * 0.45) * ws * 3.0 + warp.x * 6.0 + uTime * 0.9)
+             + sin((p.y * 0.9 - p.x * 0.3) * ws * 3.5 + warp.y * 6.0 - uTime * 0.7);
+    float lines = smoothstep(1.55, 1.68, wv) * uDetail;
+    col = mix(col, vec3(0.93, 1.0, 1.0), lines * 0.7);
+    float spark = step(0.985, vnoise(p * 2.6 + vec2(uTime * 0.5, -uTime * 0.3))) * uDetail;
     vec3 H = normalize(-uLightDir + V);
-    float spec = pow(max(dot(n, H), 0.0), 120.0);
-    col += vec3(1.0, 0.95, 0.8) * spec * 0.8;
-    float alpha = mix(0.50, 0.95, smoothstep(0.0, 3.0, d));
-    alpha = max(alpha, clamp(foam, 0.0, 1.0));
-    float fog = smoothstep(130.0, 330.0, length(vWorld - uCamPos));
+    spark *= step(0.4, pow(max(dot(n, H), 0.0), 8.0));
+    col += spark * 0.7;
+
+    // espuma na costa, medida em METROS ate a linha d'agua (profundidade / inclinacao): largura constante em qualquer praia
+    float sd = d / max(vSlope, 0.05);
+    float wob = 0.12 * sin(uTime * 1.3 + p.x * 0.5 + p.y * 0.4) + 0.07 * sin(uTime * 2.1 - p.x * 0.9 + p.y * 0.7);
+    float ring1 = 1.0 - smoothstep(0.40 + wob - 0.08, 0.40 + wob, sd);
+    float gap = smoothstep(0.55, 0.60, vnoise(p * 0.9 + uTime * 0.2));
+    float ring2 = smoothstep(1.15 + wob - 0.06, 1.15 + wob, sd) * (1.0 - smoothstep(1.55 + wob - 0.06, 1.55 + wob, sd)) * gap * uDetail;
+    float foam = clamp(max(ring1, ring2), 0.0, 1.0);
+    col = mix(col, vec3(1.0), foam);
+
+    float alpha = mix(0.55, 0.95, smoothstep(0.0, 2.5, d));
+    alpha = max(alpha, foam);
+    float fog = smoothstep(130.0, 360.0, length(vWorld - uCamPos));
     col = mix(col, uFogColor, fog);
     outColor = vec4(col, alpha);
 }
@@ -133,6 +184,8 @@ void main() {
 }
 )";
 
+// Ceu: textura equiretangular (anime-day-cloudy). Abaixo do horizonte e perto dele mistura com a cor da nevoa
+// (assim o mar/terreno distante some no ceu sem linha dura). Sem textura: ceu procedural de reserva.
 const char* kSkyFS = R"(#version 300 es
 precision highp float;
 in vec2 vNdc;
@@ -143,28 +196,38 @@ uniform vec2 uTan;
 uniform vec3 uSunDir;
 uniform float uTime;
 uniform vec3 uFogColor;
+uniform sampler2D uSkyTex;
+uniform float uHasTex;
+uniform float uVScale;
 out vec4 outColor;
+const float PI = 3.14159265;
 void main() {
     vec3 dir = normalize(uFwd + uRight * (vNdc.x * uTan.x) + uUp * (vNdc.y * uTan.y));
     float e = dir.y;
-    vec3 zenith = vec3(0.22, 0.50, 0.92);
-    vec3 horizon = vec3(0.74, 0.88, 0.99);
-    vec3 col = mix(horizon, zenith, smoothstep(0.0, 0.65, e));
-    col = mix(col, uFogColor, 1.0 - smoothstep(-0.02, 0.12, e));
-    float s = max(dot(dir, uSunDir), 0.0);
-    col += vec3(1.0, 0.92, 0.7) * (pow(s, 600.0) * 2.0 + pow(s, 24.0) * 0.28);
-    if (e > 0.02) {
-        vec2 uv = dir.xz / (e + 0.25) * 1.3 + vec2(uTime * 0.012, 0.0);
-        float c = sin(uv.x * 2.3) * sin(uv.y * 1.9 + 1.0) + 0.5 * sin(uv.x * 5.1 + uv.y * 3.3) + 0.25 * sin(uv.x * 11.0 - uv.y * 7.0);
-        float m = smoothstep(0.45, 0.95, c) * smoothstep(0.02, 0.18, e);
-        col = mix(col, vec3(0.97, 0.98, 1.0), m * 0.85);
+    vec3 col;
+    if (uHasTex > 0.5) {
+        float u = atan(dir.z, dir.x) / (2.0 * PI) + 0.5;
+        float v = min(acos(clamp(e, -1.0, 1.0)) / PI * uVScale, 1.0);
+        // evita a linha na emenda do atan() escolhendo o gradiente continuo
+        vec2 a = vec2(u, v), b = vec2(fract(u + 0.5), v);
+        vec2 ax = dFdx(a), ay = dFdy(a), bx = dFdx(b), by = dFdy(b);
+        bool useA = abs(ax.x) + abs(ay.x) <= abs(bx.x) + abs(by.x);
+        col = textureGrad(uSkyTex, a, useA ? ax : bx, useA ? ay : by).rgb;
+    } else {
+        vec3 zenith = vec3(0.22, 0.50, 0.92);
+        vec3 horizon = vec3(0.74, 0.88, 0.99);
+        col = mix(horizon, zenith, smoothstep(0.0, 0.65, e));
     }
+    col = mix(col, uFogColor, 1.0 - smoothstep(-0.02, 0.10, e));
+    float s = max(dot(dir, uSunDir), 0.0);
+    col += vec3(1.0, 0.92, 0.7) * (pow(s, 900.0) * 1.2 + pow(s, 28.0) * 0.10);
     outColor = vec4(col, 1.0);
 }
 )";
 
-constexpr float kDrawDist[kCategoryCount] = {300.0f, 300.0f, 210.0f, 150.0f, 450.0f, 80.0f, 75.0f};
-constexpr bool kDoubleSided[kCategoryCount] = {true, true, false, true, false, true, true};
+//                                              arvore palmeira pedra arbusto casa  grama flor  samambaia cogumelo tronco
+constexpr float kDrawDist[kCategoryCount] = {290.0f, 290.0f, 210.0f, 150.0f, 450.0f, 80.0f, 75.0f, 90.0f, 70.0f, 160.0f};
+constexpr bool kDoubleSided[kCategoryCount] = {true, true, false, true, false, true, true, true, false, false};
 
 Instance makeInstance(const Mat4& m, const Vec3& tint) {
     Instance in;
@@ -185,13 +248,24 @@ bool Renderer::init(const World& world) {
     wu_.fogEnd = world_.uniform("uFogEnd"); wu_.alpha = world_.uniform("uAlpha");
     waterViewProj_ = water_.uniform("uViewProj"); waterTime_ = water_.uniform("uTime");
     waterCam_ = water_.uniform("uCamPos"); waterLight_ = water_.uniform("uLightDir"); waterFog_ = water_.uniform("uFogColor");
+    waterSky_ = water_.uniform("uSkyTex"); waterHasTex_ = water_.uniform("uHasTex");
+    waterVScale_ = water_.uniform("uVScale"); waterDetail_ = water_.uniform("uDetail");
     skyFwd_ = sky_.uniform("uFwd"); skyRight_ = sky_.uniform("uRight"); skyUp_ = sky_.uniform("uUp");
     skyTan_ = sky_.uniform("uTan"); skySun_ = sky_.uniform("uSunDir"); skyTime_ = sky_.uniform("uTime");
     skyFog_ = sky_.uniform("uFogColor");
+    skyTex_u_ = sky_.uniform("uSkyTex"); skyHasTex_ = sky_.uniform("uHasTex"); skyVScale_ = sky_.uniform("uVScale");
+
+    // ceu: textura anime. A cor da nevoa e tirada da faixa do horizonte da propria textura (sem emenda).
+    if (skyTex_.load("sky_anime_day.png", 0.915f, 0.940f)) {
+        fog_ = skyTex_.horizonColor;
+    } else {
+        LOGE("Ceu: textura nao carregou, usando ceu procedural");
+    }
 
     // modelos
     for (int c = 0; c < kCategoryCount; ++c)
         for (int v = 0; v < kVariantCount[c]; ++v) models_[c][v].upload(models::buildModel(c, v));
+    for (int v = 0; v < kVariantCount[kTree]; ++v) treeLod_[v].upload(models::buildModel(kTree, v, true));
     playerMesh_.upload(models::playerCapsule());
     shadowMesh_.upload(models::shadowDisc());
     identity_.upload({makeInstance(Mat4::identity(), Vec3(1, 1, 1))});
@@ -235,9 +309,11 @@ bool Renderer::init(const World& world) {
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, waterIbo_);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, w.indices.size() * sizeof(uint32_t), w.indices.data(), GL_STATIC_DRAW);
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 4 * sizeof(float), nullptr);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), nullptr);
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 4 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(3 * sizeof(float)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), reinterpret_cast<void*>(4 * sizeof(float)));
     glBindVertexArray(0);
 
     glGenVertexArrays(1, &emptyVao_);
@@ -247,6 +323,7 @@ bool Renderer::init(const World& world) {
 
 void Renderer::shutdown() {
     for (auto& row : models_) for (Mesh& m : row) m.destroy();
+    for (Mesh& m : treeLod_) m.destroy();
     playerMesh_.destroy(); shadowMesh_.destroy();
     for (Chunk& c : chunks_) c.mesh.destroy();
     chunks_.clear();
@@ -258,7 +335,7 @@ void Renderer::shutdown() {
     if (waterVao_) glDeleteVertexArrays(1, &waterVao_);
     if (emptyVao_) glDeleteVertexArrays(1, &emptyVao_);
     waterIbo_ = waterVbo_ = waterVao_ = emptyVao_ = 0;
-    world_.destroy(); water_.destroy(); sky_.destroy();
+    world_.destroy(); water_.destroy(); sky_.destroy(); skyTex_.destroy();
 }
 
 void Renderer::resize(int width, int height) {
@@ -285,7 +362,12 @@ void Renderer::drawSky(const CameraParams& cam, float time) {
     Vec3 sun = kLightDir * -1.0f;
     glUniform3f(skySun_, sun.x, sun.y, sun.z);
     glUniform1f(skyTime_, time);
-    glUniform3f(skyFog_, kFogColor.x, kFogColor.y, kFogColor.z);
+    glUniform3f(skyFog_, fog_.x, fog_.y, fog_.z);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, skyTex_.id);
+    glUniform1i(skyTex_u_, 0);
+    glUniform1f(skyHasTex_, skyTex_.id ? 1.0f : 0.0f);
+    glUniform1f(skyVScale_, kSkyVScale);
     glBindVertexArray(emptyVao_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
@@ -299,7 +381,13 @@ void Renderer::drawWater(const Mat4& viewProj, const CameraParams& cam, float ti
     glUniform1f(waterTime_, time);
     glUniform3f(waterCam_, cam.pos.x, cam.pos.y, cam.pos.z);
     glUniform3f(waterLight_, kLightDir.x, kLightDir.y, kLightDir.z);
-    glUniform3f(waterFog_, kFogColor.x, kFogColor.y, kFogColor.z);
+    glUniform3f(waterFog_, fog_.x, fog_.y, fog_.z);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, skyTex_.id);
+    glUniform1i(waterSky_, 0);
+    glUniform1f(waterHasTex_, skyTex_.id ? 1.0f : 0.0f);
+    glUniform1f(waterVScale_, kSkyVScale);
+    glUniform1f(waterDetail_, kQualityDetail[int(quality_)]);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
@@ -312,7 +400,7 @@ void Renderer::drawWater(const Mat4& viewProj, const CameraParams& cam, float ti
 }
 
 void Renderer::render(const CameraParams& cam, const Vec3& playerPos, float playerYaw, float time) {
-    glClearColor(kFogColor.x, kFogColor.y, kFogColor.z, 1.0f);
+    glClearColor(fog_.x, fog_.y, fog_.z, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -332,22 +420,27 @@ void Renderer::render(const CameraParams& cam, const Vec3& playerPos, float play
     glUniform1f(wu_.time, time);
     glUniform3f(wu_.lightDir, kLightDir.x, kLightDir.y, kLightDir.z);
     glUniform3f(wu_.camPos, cam.pos.x, cam.pos.y, cam.pos.z);
-    glUniform3f(wu_.fogColor, kFogColor.x, kFogColor.y, kFogColor.z);
+    glUniform3f(wu_.fogColor, fog_.x, fog_.y, fog_.z);
     glUniform1f(wu_.fogStart, kFogStart);
     glUniform1f(wu_.fogEnd, kFogEnd);
     glUniform1f(wu_.alpha, 1.0f);
 
     setCull(true);
-    for (const Chunk& c : chunks_)
+    for (const Chunk& c : chunks_) {
+        // blocos totalmente dentro da nevoa nao precisam ser desenhados
+        float dx = c.center.x - cam.pos.x, dz = c.center.z - cam.pos.z;
+        if (std::sqrt(dx * dx + dz * dz) - c.radius > kFogEnd + 30.0f) continue;
         if (frustum.sphereVisible(c.center, c.radius)) c.mesh.draw(identity_);
+    }
 
     for (const Batch& b : batches_) {
         float dx = b.center.x - cam.pos.x, dz = b.center.z - cam.pos.z;
         const float cellRadius = 50.0f;
-        if (std::sqrt(dx * dx + dz * dz) - cellRadius > kDrawDist[b.category]) continue;
+        if (std::sqrt(dx * dx + dz * dz) - cellRadius > kDrawDist[b.category] * kQualityDraw[int(quality_)]) continue;
         if (!frustum.sphereVisible(b.center, cellRadius)) continue;
         setCull(!kDoubleSided[b.category]);
-        models_[b.category][b.variant].draw(b.buf);
+        if (b.category == kTree && std::sqrt(dx * dx + dz * dz) > kTreeLodDist + cellRadius) treeLod_[b.variant].draw(b.buf);
+        else models_[b.category][b.variant].draw(b.buf);
     }
 
     // jogador

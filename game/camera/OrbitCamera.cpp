@@ -5,13 +5,14 @@
 
 namespace br {
 
-void OrbitCamera::update(float dt, const Vec3& playerPos, float deltaYaw, float deltaPitch) {
+void OrbitCamera::update(float dt, const Vec3& playerPos, float deltaYaw, float deltaPitch, const World* world) {
     yaw_ -= deltaYaw;  // arrastar para a direita gira a visao para a direita
     pitch_ = clampf(pitch_ + deltaPitch, 0.02f, 1.3f);
     Vec3 desired = playerPos + Vec3(0, 1.4f, 0);
     if (first_) { target_ = desired; first_ = false; }
     else target_ = target_ + (desired - target_) * (1.0f - std::exp(-14.0f * dt));
     pos_ = target_ + Vec3(std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_), std::cos(pitch_) * std::cos(yaw_)) * dist_;
+    if (world) world->clipCamera(target_, pos_);  // paredes das casas nao tapam o jogador
     float minY = std::max(World::height(pos_.x, pos_.z), 0.0f) + 0.6f;  // nao atravessa o chao nem o mar
     if (pos_.y < minY) pos_.y = minY;
 }

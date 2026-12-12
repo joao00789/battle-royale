@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <chrono>
 #include "core/Log.h"
+#include "platform/Assets.h"
 #include "platform/EglContext.h"
 #include "scenes/GameScene.h"
 
@@ -110,6 +111,7 @@ int32_t onInput(android_app* app, AInputEvent* ev) {
 
 void android_main(android_app* app) {
     App state;
+    br::assets::setAndroidManager(app->activity->assetManager);
     app->userData = &state;
     app->onAppCmd = onCmd;
     app->onInputEvent = onInput;
