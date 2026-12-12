@@ -464,4 +464,30 @@ void Renderer::render(const CameraParams& cam, const Vec3& playerPos, float play
     glDisable(GL_BLEND);
 }
 
+void Renderer::rebuildTerrain(const World& world, float x0, float z0, float x1, float z1) {
+    const float half = World::kSize * 0.5f, size = World::kSize / float(kTerrainChunks);
+    auto idx = [&](float v) { return std::max(0, std::min(kTerrainChunks - 1, int(std::floor((v + half) / size)))); };
+    for (int cj = idx(z0); cj <= idx(z1); ++cj) {
+        for (int ci = idx(x0); ci <= idx(x1); ++ci) {
+            TerrainChunkData d = buildTerrainChunk(world, ci, cj);
+            Chunk& ch = chunks_[size_t(cj) * kTerrainChunks + ci];
+            ch.mesh.upload(d.mesh);
+            ch.center = d.center;
+            ch.radius = d.radius;
+        }
+    }
+}
+
+void Renderer::rebuildWater() {
+    if (!waterVao_) return;
+    WaterData w = buildWater();
+    waterIndexCount_ = GLsizei(w.indices.size());
+    glBindVertexArray(waterVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, waterVbo_);
+    glBufferData(GL_ARRAY_BUFFER, w.vertices.size() * sizeof(float), w.vertices.data(), GL_STATIC_DRAW);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, waterIbo_);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, w.indices.size() * sizeof(uint32_t), w.indices.data(), GL_STATIC_DRAW);
+    glBindVertexArray(0);
+}
+
 }  // namespace br

@@ -21,6 +21,18 @@ Jogo Battle Royale 3D para Android em C++17 + OpenGL ES 3.0, **sem game engine**
 - Rios e lagos separados, ondas altas no mar e vento por região da missão original ainda não existem.
 - Desempenho no celular não medido. A partida gera o mundo no início (≈0,3 s + 0,9 s no PC; no celular será mais lento).
 
+## Painel debug (editor de mapa dentro do jogo)
+Botao **DEBUG** no canto superior direito. Abre o painel com:
+- **Relevo**: SUBIR, BAIXAR, MONTANHA (1 toque), APLANAR (vai para a ALTURA escolhida), SUAVIZAR
+- **Cor do chao**: GRAMA, AREIA, ROCHA, TRILHA, SEM COR (volta ao automatico)
+- **MODO: PINTAR / MOVER**: em PINTAR, tocar/arrastar no mundo aplica a ferramenta onde o dedo encosta no terreno (o analogico do canto esquerdo continua funcionando). Em MOVER, os controles do jogo voltam ao normal.
+- **RAIO / FORCA / ALTURA** com botoes `-` e `+`; **ZOOM +/-** (segurar) afasta a camera e inclina para ver o mapa de cima; `<` `>` (segurar) giram a camera
+- **DESFAZER**, **LIMPAR** (toque duas vezes), **SALVAR** e **ENVIAR**
+- **SALVAR** grava `mapa-alteracoes.txt` em `Android/data/com.battleroyale.game/files/` (o caminho aparece no painel) e o jogo **le esse arquivo ao abrir**, refazendo as alteracoes. **ENVIAR** abre o menu de compartilhar do Android com o mesmo texto (salvar em Arquivos, WhatsApp, colar na IA...). Para voltar ao mapa original: LIMPAR + SALVAR.
+- O .txt lista cada alteracao numerada (ferramenta, raio, intensidade, altura e todos os pontos x,z) e traz no cabecalho as regras de calculo, para uma IA conseguir reproduzir o mapa.
+- Limite: casas, arvores e pedras **nao** sobem/descem junto durante a edicao; so aparecem na nova altura quando o jogo e reaberto com o .txt salvo (o mundo e gerado depois de ler o arquivo).
+- Codigo: `game/world/MapEdit.*` (alteracoes, salvar/ler .txt), `game/debug/DebugPanel.*` (painel e toque), `UiRenderer::rect/text` (retangulos e fonte 5x7).
+
 ## Controles
 - Esquerda da tela: analógico · Direita: girar câmera · Botão grande: pular · Botão pequeno: correr (liga/desliga)
 

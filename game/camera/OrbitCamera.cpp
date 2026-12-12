@@ -17,6 +17,11 @@ void OrbitCamera::update(float dt, const Vec3& playerPos, float deltaYaw, float 
     if (pos_.y < minY) pos_.y = minY;
 }
 
+void OrbitCamera::zoomBy(float factor) {
+    dist_ = clampf(dist_ * factor, 6.5f, 260.0f);
+    pitch_ = lerpf(0.38f, 1.25f, smoothstepf(6.5f, 140.0f, dist_));
+}
+
 CameraParams OrbitCamera::params() const {
     CameraParams c;
     c.pos = pos_;

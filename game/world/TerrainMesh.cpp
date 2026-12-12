@@ -4,47 +4,47 @@
 
 namespace br {
 
-std::vector<TerrainChunkData> buildTerrainChunks(const World& world) {
-    const int kChunks = int(World::kSize / 80.0f), kCells = 32;  // blocos de 80 m, celulas de 2,5 m
-    const float cellSize = World::kSize / float(kChunks * kCells);
+TerrainChunkData buildTerrainChunk(const World& world, int ci, int cj) {
+    const int kCells = 32;  // celulas de 2,5 m
+    const float cellSize = World::kSize / float(kTerrainChunks * kCells);
     const float half = World::kSize * 0.5f;
     const float e = 0.7f;
-    std::vector<TerrainChunkData> out;
-    out.reserve(kChunks * kChunks);
-
-    for (int cj = 0; cj < kChunks; ++cj) {
-        for (int ci = 0; ci < kChunks; ++ci) {
-            TerrainChunkData chunk;
-            const int row = kCells + 1;
-            chunk.mesh.vertices.reserve(row * row);
-            float minY = 1e9f, maxY = -1e9f;
-            for (int j = 0; j <= kCells; ++j) {
-                for (int i = 0; i <= kCells; ++i) {
-                    float x = -half + float(ci * kCells + i) * cellSize;
-                    float z = -half + float(cj * kCells + j) * cellSize;
-                    float h = World::height(x, z);
-                    float dhdx = (World::height(x + e, z) - World::height(x - e, z)) / (2 * e);
-                    float dhdz = (World::height(x, z + e) - World::height(x, z - e)) / (2 * e);
-                    Vec3 n = normalize(Vec3(-dhdx, 1.0f, -dhdz));
-                    Vec3 c = world.terrainColor(x, z, h, std::sqrt(dhdx * dhdx + dhdz * dhdz));
-                    chunk.mesh.vertices.push_back({x, h, z, n.x, n.y, n.z, c.x, c.y, c.z, 0.0f});
-                    minY = std::min(minY, h);
-                    maxY = std::max(maxY, h);
-                }
-            }
-            for (int j = 0; j < kCells; ++j) {
-                for (int i = 0; i < kCells; ++i) {
-                    uint32_t a = j * row + i, b = (j + 1) * row + i, c = j * row + i + 1, d = (j + 1) * row + i + 1;
-                    chunk.mesh.indices.insert(chunk.mesh.indices.end(), {a, b, c, c, b, d});
-                }
-            }
-            float size = float(kCells) * cellSize;
-            chunk.center = Vec3(-half + (float(ci) + 0.5f) * size, (minY + maxY) * 0.5f, -half + (float(cj) + 0.5f) * size);
-            float hy = (maxY - minY) * 0.5f;
-            chunk.radius = std::sqrt(2.0f * (size * 0.5f) * (size * 0.5f) + hy * hy) + 1.0f;
-            out.push_back(std::move(chunk));
+    TerrainChunkData chunk;
+    const int row = kCells + 1;
+    chunk.mesh.vertices.reserve(row * row);
+    float minY = 1e9f, maxY = -1e9f;
+    for (int j = 0; j <= kCells; ++j) {
+        for (int i = 0; i <= kCells; ++i) {
+            float x = -half + float(ci * kCells + i) * cellSize;
+            float z = -half + float(cj * kCells + j) * cellSize;
+            float h = World::height(x, z);
+            float dhdx = (World::height(x + e, z) - World::height(x - e, z)) / (2 * e);
+            float dhdz = (World::height(x, z + e) - World::height(x, z - e)) / (2 * e);
+            Vec3 n = normalize(Vec3(-dhdx, 1.0f, -dhdz));
+            Vec3 c = world.terrainColor(x, z, h, std::sqrt(dhdx * dhdx + dhdz * dhdz));
+            chunk.mesh.vertices.push_back({x, h, z, n.x, n.y, n.z, c.x, c.y, c.z, 0.0f});
+            minY = std::min(minY, h);
+            maxY = std::max(maxY, h);
         }
     }
+    for (int j = 0; j < kCells; ++j) {
+        for (int i = 0; i < kCells; ++i) {
+            uint32_t a = j * row + i, b = (j + 1) * row + i, c = j * row + i + 1, d = (j + 1) * row + i + 1;
+            chunk.mesh.indices.insert(chunk.mesh.indices.end(), {a, b, c, c, b, d});
+        }
+    }
+    float size = float(kCells) * cellSize;
+    chunk.center = Vec3(-half + (float(ci) + 0.5f) * size, (minY + maxY) * 0.5f, -half + (float(cj) + 0.5f) * size);
+    float hy = (maxY - minY) * 0.5f;
+    chunk.radius = std::sqrt(2.0f * (size * 0.5f) * (size * 0.5f) + hy * hy) + 1.0f;
+    return chunk;
+}
+
+std::vector<TerrainChunkData> buildTerrainChunks(const World& world) {
+    std::vector<TerrainChunkData> out;
+    out.reserve(kTerrainChunks * kTerrainChunks);
+    for (int cj = 0; cj < kTerrainChunks; ++cj)
+        for (int ci = 0; ci < kTerrainChunks; ++ci) out.push_back(buildTerrainChunk(world, ci, cj));
     return out;
 }
 

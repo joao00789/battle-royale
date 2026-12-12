@@ -3,6 +3,7 @@
 #include <android_native_app_glue.h>
 #include <jni.h>
 #include <chrono>
+#include <string>
 #include "core/Log.h"
 #include "platform/Assets.h"
 #include "platform/EglContext.h"
@@ -46,6 +47,28 @@ void setImmersive(android_app* app) {
     vm->DetachCurrentThread();
 }
 
+// Abre o "compartilhar" do Android com o texto (da para salvar em Arquivos, mandar por WhatsApp, copiar, etc.)
+void shareText(android_app* app, const std::string& text) {
+    JavaVM* vm = app->activity->vm;
+    JNIEnv* env = nullptr;
+    if (vm->AttachCurrentThread(&env, nullptr) != JNI_OK || !env) return;
+    jclass intentCls = env->FindClass("android/content/Intent");
+    jmethodID ctor = env->GetMethodID(intentCls, "<init>", "(Ljava/lang/String;)V");
+    jobject intent = env->NewObject(intentCls, ctor, env->NewStringUTF("android.intent.action.SEND"));
+    jmethodID setType = env->GetMethodID(intentCls, "setType", "(Ljava/lang/String;)Landroid/content/Intent;");
+    env->CallObjectMethod(intent, setType, env->NewStringUTF("text/plain"));
+    jmethodID putExtra = env->GetMethodID(intentCls, "putExtra", "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;");
+    env->CallObjectMethod(intent, putExtra, env->NewStringUTF("android.intent.extra.SUBJECT"), env->NewStringUTF("mapa-alteracoes.txt"));
+    env->CallObjectMethod(intent, putExtra, env->NewStringUTF("android.intent.extra.TEXT"), env->NewStringUTF(text.c_str()));
+    jmethodID chooserFn = env->GetStaticMethodID(intentCls, "createChooser", "(Landroid/content/Intent;Ljava/lang/CharSequence;)Landroid/content/Intent;");
+    jobject chooser = env->CallStaticObjectMethod(intentCls, chooserFn, intent, env->NewStringUTF("Enviar alteracoes do mapa"));
+    jobject activity = app->activity->clazz;
+    jmethodID start = env->GetMethodID(env->GetObjectClass(activity), "startActivity", "(Landroid/content/Intent;)V");
+    if (chooser && start) env->CallVoidMethod(activity, start, chooser);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    vm->DetachCurrentThread();
+}
+
 void shutdownGraphics(App* a) {
     if (a->egl.valid()) a->scene.shutdown();
     a->egl.shutdown();
@@ -71,7 +94,7 @@ void onCmd(android_app* app, int32_t cmd) {
             setImmersive(app);
             break;
         case APP_CMD_LOST_FOCUS:
-            a->scene.controls().cancelAll();
+            a->scene.cancelTouches();
             break;
         default:
             break;
@@ -84,22 +107,22 @@ int32_t onInput(android_app* app, AInputEvent* ev) {
     const int32_t action = AMotionEvent_getAction(ev);
     const int32_t type = action & AMOTION_EVENT_ACTION_MASK;
     const size_t index = size_t((action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT);
-    br::TouchControls& tc = a->scene.controls();
+    br::GameScene& sc = a->scene;
     switch (type) {
         case AMOTION_EVENT_ACTION_DOWN:
         case AMOTION_EVENT_ACTION_POINTER_DOWN:
-            tc.onDown(AMotionEvent_getPointerId(ev, index), AMotionEvent_getX(ev, index), AMotionEvent_getY(ev, index));
+            sc.onTouchDown(AMotionEvent_getPointerId(ev, index), AMotionEvent_getX(ev, index), AMotionEvent_getY(ev, index));
             break;
         case AMOTION_EVENT_ACTION_MOVE:
             for (size_t i = 0; i < AMotionEvent_getPointerCount(ev); ++i)
-                tc.onMove(AMotionEvent_getPointerId(ev, i), AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i));
+                sc.onTouchMove(AMotionEvent_getPointerId(ev, i), AMotionEvent_getX(ev, i), AMotionEvent_getY(ev, i));
             break;
         case AMOTION_EVENT_ACTION_UP:
         case AMOTION_EVENT_ACTION_POINTER_UP:
-            tc.onUp(AMotionEvent_getPointerId(ev, index));
+            sc.onTouchUp(AMotionEvent_getPointerId(ev, index));
             break;
         case AMOTION_EVENT_ACTION_CANCEL:
-            tc.cancelAll();
+            sc.cancelTouches();
             break;
         default:
             break;
@@ -115,6 +138,11 @@ void android_main(android_app* app) {
     app->userData = &state;
     app->onAppCmd = onCmd;
     app->onInputEvent = onInput;
+
+    // pasta do .txt do mapa: preferimos a pasta externa do app (Android/data/<pacote>/files)
+    const char* dir = app->activity->externalDataPath ? app->activity->externalDataPath : app->activity->internalDataPath;
+    if (dir) state.scene.setDataDir(dir);
+    state.scene.shareText = [app](const std::string& t) { shareText(app, t); };
 
     auto last = std::chrono::steady_clock::now();
     while (!app->destroyRequested) {

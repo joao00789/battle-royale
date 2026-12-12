@@ -4,6 +4,6 @@ set -e
 cd "$(dirname "$0")/../.."
 mkdir -p /tmp/brtest
 g++ -std=c++17 -O2 -Wall -Wextra -Itools/offscreen/fake -Iengine -Igame tools/offscreen/logic_test.cpp \
-  game/world/World.cpp game/assets/ProceduralModels.cpp engine/renderer/MeshBuilder.cpp game/player/Player.cpp game/camera/OrbitCamera.cpp \
+  game/world/World.cpp game/world/MapEdit.cpp game/assets/ProceduralModels.cpp engine/renderer/MeshBuilder.cpp game/player/Player.cpp game/camera/OrbitCamera.cpp \
   -o /tmp/brtest/logic_test
 /tmp/brtest/logic_test

@@ -1,8 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <vector>
 #include "camera/Camera.h"
 #include "camera/OrbitCamera.h"
+#include "debug/DebugPanel.h"
 #include "input/TouchControls.h"
 #include "player/Player.h"
 #include "renderer/Renderer.h"
@@ -19,6 +22,16 @@ public:
     void update(float dt);
     void render();
 
+    // Toques: o painel debug tem prioridade; o que ele nao usar vai para os controles do jogo
+    void onTouchDown(int id, float x, float y);
+    void onTouchMove(int id, float x, float y);
+    void onTouchUp(int id);
+    void cancelTouches();
+
+    // Pasta onde o .txt do mapa e salvo/lido e funcao que abre o "compartilhar" do Android (definidas em android_main)
+    void setDataDir(const std::string& dir) { dataDir_ = dir; }
+    std::function<void(const std::string&)> shareText;
+
     TouchControls& controls() { return controls_; }
 
 private:
@@ -30,6 +43,8 @@ private:
     Renderer renderer_;
     UiRenderer ui_;
     TouchControls controls_;
+    DebugPanel debug_;
+    std::string dataDir_;
     std::vector<uint8_t> minimap_;
     int minimapSize_ = 0;
     bool worldReady_ = false;

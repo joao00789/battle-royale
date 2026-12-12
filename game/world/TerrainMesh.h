@@ -12,6 +12,11 @@ struct TerrainChunkData {
     float radius;
 };
 
+constexpr int kTerrainChunks = int(World::kSize / 80.0f);  // blocos por lado
+
+// Um bloco (ci, cj) do terreno; usado para refazer so a area editada no painel debug
+TerrainChunkData buildTerrainChunk(const World& world, int ci, int cj);
+
 // Terreno dividido em blocos de 80 m (para descartar os que estao fora da tela)
 std::vector<TerrainChunkData> buildTerrainChunks(const World& world);
 

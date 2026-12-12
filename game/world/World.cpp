@@ -3,6 +3,7 @@
 #include <cmath>
 #include "assets/ProceduralModels.h"
 #include "math/Noise.h"
+#include "world/MapEdit.h"
 
 namespace br {
 
@@ -84,7 +85,7 @@ float World::baseHeight(float x, float z) {
 }
 
 float World::height(float x, float z) {
-    return applyPads(x, z, baseHeight(x, z));
+    return applyPads(x, z, baseHeight(x, z) + mapedit::heightDelta(x, z));
 }
 
 float World::slope(float x, float z) {
@@ -144,6 +145,10 @@ Vec3 World::terrainColor(float x, float z, float h, float sl) const {
 
     float pf = pathFactor(x, z) * smoothstepf(0.4f, 0.9f, h);
     c = lerp(c, dirt * (0.92f + 0.16f * n2), pf * 0.9f);
+
+    if (int pt = mapedit::paintAt(x, z)) {  // cor pintada no painel debug
+        c = pt == 1 ? grass : pt == 2 ? sand : pt == 3 ? rock : dirt * (0.92f + 0.16f * n2);
+    }
 
     float sh = shadowAt(x, z);
     c = lerp(c, mul(c, Vec3(0.60f, 0.68f, 0.82f)), sh);

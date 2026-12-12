@@ -21,6 +21,10 @@ public:
     void resize(int width, int height);
     void render(const CameraParams& cam, const Vec3& playerPos, float playerYaw, float time);
 
+    // Painel debug: refaz os blocos de terreno que cruzam a area (metros) e a malha da agua (apos mexer no relevo)
+    void rebuildTerrain(const World& world, float x0, float z0, float x1, float z1);
+    void rebuildWater();
+
     // Baixa: menos distancia de desenho e agua simples. Media (padrao). Alta: tudo.
     void setQuality(Quality q) { quality_ = q; }
     Quality quality() const { return quality_; }

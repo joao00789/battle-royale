@@ -8,6 +8,6 @@ g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter \
   tools/offscreen/offscreen_test.cpp \
   engine/renderer/Renderer.cpp engine/renderer/Mesh.cpp engine/renderer/MeshBuilder.cpp engine/renderer/Shader.cpp \
   $(ls engine/renderer/Texture.cpp 2>/dev/null) $(ls engine/platform/Assets*.cpp 2>/dev/null | grep -v android || true) \
-  game/world/World.cpp game/world/TerrainMesh.cpp game/assets/ProceduralModels.cpp game/camera/OrbitCamera.cpp game/player/Player.cpp \
+  game/world/World.cpp game/world/MapEdit.cpp game/world/TerrainMesh.cpp game/assets/ProceduralModels.cpp game/camera/OrbitCamera.cpp game/player/Player.cpp \
   -lEGL -lGLESv2 -o /tmp/brtest/offscreen_test
 MESA_GL_VERSION_OVERRIDE=3.0 /tmp/brtest/offscreen_test "${1:-/tmp/brtest/shot}" ${2:-1280} ${3:-720}
