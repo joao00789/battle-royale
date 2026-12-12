@@ -1,30 +1,49 @@
 #pragma once
+#include <vector>
+#include "camera/Camera.h"
 #include "math/Math.h"
 #include "renderer/Mesh.h"
 #include "renderer/Shader.h"
+#include "world/TerrainMesh.h"
+#include "world/World.h"
 
 namespace br {
 
-// Renderizador Forward (Fase 1): cena de teste com terreno ondulado e cubos iluminados.
+// Renderizador Forward: ceu, terreno em blocos, props instanciados por celula (com culling),
+// agua com espuma, jogador. Sombreamento "toon" suave com vento nas folhas e gramas.
 class Renderer {
 public:
-    bool init();
+    bool init(const World& world);
     void shutdown();
     void resize(int width, int height);
-    void orbit(float deltaYaw, float deltaPitch);
-    void render(float timeSeconds);
+    void render(const CameraParams& cam, const Vec3& playerPos, float playerYaw, float time);
 
-    static float terrainHeight(float x, float z);
+    int width() const { return width_; }
+    int height() const { return height_; }
 
 private:
-    void drawMesh(const Mesh& mesh, const Mat4& model, const Mat4& viewProj, const Vec3& color) const;
+    struct Chunk { Mesh mesh; Vec3 center; float radius; };
+    struct Batch { int category; int variant; Vec3 center; InstanceBuffer buf; };
+    struct WorldUniforms { GLint viewProj, time, lightDir, camPos, fogColor, fogStart, fogEnd, alpha; };
 
-    Shader shader_;
-    Mesh ground_, cube_;
+    void drawSky(const CameraParams& cam, float time);
+    void drawWater(const Mat4& viewProj, const CameraParams& cam, float time);
+    void setCull(bool enabled);
+
+    Shader world_, water_, sky_;
+    WorldUniforms wu_{};
+    GLint waterViewProj_ = -1, waterTime_ = -1, waterCam_ = -1, waterLight_ = -1, waterFog_ = -1;
+    GLint skyFwd_ = -1, skyRight_ = -1, skyUp_ = -1, skyTan_ = -1, skySun_ = -1, skyTime_ = -1, skyFog_ = -1;
+
+    Mesh models_[kCategoryCount][4];
+    Mesh playerMesh_, shadowMesh_;
+    std::vector<Chunk> chunks_;
+    std::vector<Batch> batches_;
+    InstanceBuffer identity_, playerInst_, shadowInst_;
+    GLuint waterVao_ = 0, waterVbo_ = 0, waterIbo_ = 0, emptyVao_ = 0;
+    GLsizei waterIndexCount_ = 0;
+    bool cullEnabled_ = true;
     int width_ = 1, height_ = 1;
-    float yaw_ = 0.6f, pitch_ = 0.5f, distance_ = 40.0f;
-    Vec3 camPos_;
-    GLint uMVP_ = -1, uModel_ = -1, uColor_ = -1, uLight_ = -1, uCam_ = -1, uFog_ = -1;
 };
 
 }  // namespace br

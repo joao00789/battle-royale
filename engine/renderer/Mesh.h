@@ -1,19 +1,34 @@
 #pragma once
 #include <GLES3/gl3.h>
-#include <cstdint>
 #include <vector>
+#include "renderer/MeshData.h"
 
 namespace br {
 
-struct Vertex {
-    float px, py, pz;  // posicao
-    float nx, ny, nz;  // normal
+// Dados por instancia: matriz do modelo (colunas) + cor de tinta
+struct Instance {
+    float m[16];
+    float tint[3];
+    float pad;
+};
+
+class InstanceBuffer {
+public:
+    void upload(const std::vector<Instance>& instances);
+    void uploadOne(const Instance& instance);  // buffer dinamico (jogador)
+    void destroy();
+    GLuint vbo() const { return vbo_; }
+    GLsizei count() const { return count_; }
+
+private:
+    GLuint vbo_ = 0;
+    GLsizei count_ = 0;
 };
 
 class Mesh {
 public:
-    void upload(const std::vector<Vertex>& vertices, const std::vector<uint32_t>& indices);
-    void draw() const;
+    void upload(const MeshData& data);
+    void draw(const InstanceBuffer& instances) const;
     void destroy();
 
 private:
