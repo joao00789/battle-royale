@@ -66,10 +66,24 @@ void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool 
         dir.y = 0.0f;
     }
     const bool moving = mag > 0.05f;
+    if (flying) {  // voo livre (debug)
+        if (moving) {
+            yaw += wrapAngle(std::atan2(dir.x, dir.z) - yaw) * (1.0f - std::exp(-14.0f * dt));
+            float sp = (run ? 30.0f : 18.0f) * speedMul * mag;
+            pos.x += dir.x * sp * dt;
+            pos.z += dir.z * sp * dt;
+        }
+        pos.x = clampf(pos.x, -635.0f, 635.0f);
+        pos.z = clampf(pos.z, -635.0f, 635.0f);
+        pos.y = clampf(pos.y + flyVert * 12.0f * speedMul * dt, std::max(World::height(pos.x, pos.z), 0.0f), 450.0f);
+        velY_ = 0.0f;
+        grounded_ = false;
+        return;
+    }
     if (moving) {
         float target = std::atan2(dir.x, dir.z);
         yaw += wrapAngle(target - yaw) * (1.0f - std::exp(-14.0f * dt));
-        float speed = (run ? 8.2f : 4.8f) * mag;
+        float speed = (run ? 8.2f : 4.8f) * mag * speedMul;
         Vec3 step = dir * (speed * dt);
         float stepLen = std::sqrt(step.x * step.x + step.z * step.z);
         if (canStand(world, pos.x + step.x, pos.z + step.z, stepLen)) {

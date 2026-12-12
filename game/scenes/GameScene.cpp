@@ -80,6 +80,9 @@ void GameScene::update(float dt) {
     time_ += dt;
     TouchState in = controls_.consume();
     camera_.update(dt, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f, &world_);
+    player_.flying = debug_.flying();
+    player_.speedMul = debug_.speedMul();
+    player_.flyVert = std::max(-1.0f, std::min(1.0f, debug_.flyVert() + (player_.flying && in.jump ? 1.0f : 0.0f)));
     player_.update(dt, in.moveX, in.moveY, camera_.yaw(), in.jump, in.run, world_);
 
     // ---- painel debug (editor de mapa) ----

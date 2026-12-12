@@ -30,6 +30,7 @@ Botao **DEBUG** no canto superior direito. Abre o painel com:
 - **DESFAZER**, **LIMPAR** (toque duas vezes), **SALVAR** e **ENVIAR**
 - **SALVAR** grava `mapa-alteracoes.txt` em `Android/data/com.battleroyale.game/files/` (o caminho aparece no painel) e o jogo **le esse arquivo ao abrir**, refazendo as alteracoes. **ENVIAR** abre o menu de compartilhar do Android com o mesmo texto (salvar em Arquivos, WhatsApp, colar na IA...). Para voltar ao mapa original: LIMPAR + SALVAR.
 - O .txt lista cada alteracao numerada (ferramenta, raio, intensidade, altura e todos os pontos x,z) e traz no cabecalho as regras de calculo, para uma IA conseguir reproduzir o mapa.
+- **VOAR** (coluna da esquerda do painel): liga o voo livre (sem gravidade nem colisao); **SOBE** / **DESCE** (segurar) mudam a altura e o botao de pulo tambem sobe. **VEL -/+** muda a velocidade (0,5x a 10x) de andar, correr e voar.
 - Limite: casas, arvores e pedras **nao** sobem/descem junto durante a edicao; so aparecem na nova altura quando o jogo e reaberto com o .txt salvo (o mundo e gerado depois de ler o arquivo).
 - Codigo: `game/world/MapEdit.*` (alteracoes, salvar/ler .txt), `game/debug/DebugPanel.*` (painel e toque), `UiRenderer::rect/text` (retangulos e fonte 5x7).
 

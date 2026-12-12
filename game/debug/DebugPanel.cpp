@@ -7,7 +7,7 @@
 namespace br {
 
 namespace {
-enum Id { kModeBtn = 20, kRadiusM, kRadiusP, kStrengthM, kStrengthP, kHeightM, kHeightP, kUndo, kClear, kSave, kShare, kRotL, kRotR, kZoomIn, kZoomOut, kToggle = 99 };
+enum Id { kModeBtn = 20, kRadiusM, kRadiusP, kStrengthM, kStrengthP, kHeightM, kHeightP, kUndo, kClear, kSave, kShare, kRotL, kRotR, kZoomIn, kZoomOut, kFly = 60, kUp, kDown, kSpdM, kSpdVal, kSpdP, kToggle = 99 };
 struct Cell { int id, row, col, span; const char* label; };
 // ids 0..9 = ferramentas, na mesma ordem de mapedit::Tool
 const Cell kCells[] = {
@@ -21,6 +21,9 @@ const Cell kCells[] = {
     {kUndo, 7, 0, 1, "DESFAZER"}, {kClear, 7, 1, 1, "LIMPAR"}, {kSave, 7, 2, 1, "SALVAR"},
     {kRotL, 8, 0, 1, "<"}, {kRotR, 8, 1, 1, ">"}, {kShare, 8, 2, 1, "ENVIAR"},
     {kZoomIn, 9, 0, 1, "ZOOM +"}, {kZoomOut, 9, 1, 1, "ZOOM -"},
+    // coluna da esquerda: voo e velocidade (col = -1)
+    {kFly, 0, -1, 1, "VOAR"}, {kUp, 1, -1, 1, "SOBE"}, {kDown, 2, -1, 1, "DESCE"},
+    {kSpdM, 3, -1, 1, "VEL -"}, {kSpdVal, 4, -1, 1, ""}, {kSpdP, 5, -1, 1, "VEL +"},
 };
 constexpr int kRows = 10;
 }  // namespace
@@ -35,9 +38,16 @@ DebugPanel::Box DebugPanel::panelBox() const {
     return {float(w_) - pw - 8.0f * dp_, 40.0f * dp_, pw, ph};
 }
 
+DebugPanel::Box DebugPanel::sideBox() const {
+    const Box p = panelBox();
+    const float w = 96.0f * dp_ + 12.0f * dp_;
+    return {p.x - w - 4.0f * dp_, p.y, w, 6 * 27.0f * dp_ + 9.0f * dp_};
+}
+
 DebugPanel::Box DebugPanel::cellBox(int row, int col, int span) const {
     const Box p = panelBox();
     const float cw = 96.0f * dp_, ch = 24.0f * dp_, gap = 3.0f * dp_;
+    if (col < 0) { const Box sd = sideBox(); return {sd.x + 6.0f * dp_, sd.y + 6.0f * dp_ + float(row) * (ch + gap), cw, ch}; }
     return {p.x + 6.0f * dp_ + float(col) * (cw + gap), p.y + 6.0f * dp_ + float(row) * (ch + gap), float(span) * cw + float(span - 1) * gap, ch};
 }
 
@@ -113,6 +123,11 @@ void DebugPanel::press(int b) {
         case kRotR: holdR_ = true; break;
         case kZoomIn: holdIn_ = true; break;
         case kZoomOut: holdOut_ = true; break;
+        case kFly: flying_ = !flying_; setMessage(flying_ ? "VOO LIGADO: SOBE/DESCE MUDAM A ALTURA" : "VOO DESLIGADO"); break;
+        case kUp: holdUp_ = true; break;
+        case kDown: holdDown_ = true; break;
+        case kSpdM: speed_ = std::max(0.5f, speed_ - 0.5f); break;
+        case kSpdP: speed_ = std::min(10.0f, speed_ + 0.5f); break;
         default: break;
     }
 }
@@ -128,7 +143,7 @@ bool DebugPanel::onDown(int id, float x, float y) {
         return true;
     }
     if (!open_) return false;
-    if (hit(panelBox(), x, y)) {
+    if (hit(panelBox(), x, y) || hit(sideBox(), x, y)) {
         int found = -1;
         for (const Cell& c : kCells) if (hit(cellBox(c.row, c.col, c.span), x, y)) found = c.id;
         *o = {id, 1, found};
@@ -164,6 +179,8 @@ bool DebugPanel::onUp(int id) {
     else if (o->btn == kRotR) holdR_ = false;
     else if (o->btn == kZoomIn) holdIn_ = false;
     else if (o->btn == kZoomOut) holdOut_ = false;
+    else if (o->btn == kUp) holdUp_ = false;
+    else if (o->btn == kDown) holdDown_ = false;
     o->id = -1;
     return true;
 }
@@ -171,7 +188,7 @@ bool DebugPanel::onUp(int id) {
 void DebugPanel::cancelAll() {
     endStroke();
     for (Own& o : own_) o.id = -1;
-    holdL_ = holdR_ = holdIn_ = holdOut_ = false;
+    holdL_ = holdR_ = holdIn_ = holdOut_ = holdUp_ = holdDown_ = false;
 }
 
 void DebugPanel::update(float dt) {
@@ -210,6 +227,8 @@ void DebugPanel::draw(UiRenderer& ui) const {
     }
     const Box p = panelBox();
     ui.rect(p.x, p.y, p.w, p.h, Color{0.05f, 0.07f, 0.1f, 0.86f});
+    const Box sd = sideBox();
+    ui.rect(sd.x, sd.y, sd.w, sd.h, Color{0.05f, 0.07f, 0.1f, 0.86f});
     char buf[64];
     for (const Cell& c : kCells) {
         Box b = cellBox(c.row, c.col, c.span);
@@ -218,8 +237,12 @@ void DebugPanel::draw(UiRenderer& ui) const {
         if (c.id == kSave || c.id == kShare) bg = Color{0.23f, 0.43f, 0.82f, 1};
         if (c.id == kClear && clearArm_ > 0.0f) bg = Color{0.8f, 0.2f, 0.2f, 1};
         if ((c.id == kRotL && holdL_) || (c.id == kRotR && holdR_) || (c.id == kZoomIn && holdIn_) || (c.id == kZoomOut && holdOut_)) bg = Color{0.18f, 0.56f, 0.36f, 1};
+        if (c.id == kFly && flying_) bg = Color{0.18f, 0.56f, 0.36f, 1};
+        if ((c.id == kUp && holdUp_) || (c.id == kDown && holdDown_)) bg = Color{0.18f, 0.56f, 0.36f, 1};
+        if (c.id == kSpdVal) bg = Color{0.1f, 0.13f, 0.18f, 1};
         if (c.id == kModeBtn) bg = paint_ ? Color{0.9f, 0.5f, 0.15f, 1} : Color{0.2f, 0.26f, 0.34f, 0.95f};
         ui.rect(b.x, b.y, b.w, b.h, bg);
+        if (c.id == kSpdVal) { snprintf(buf, sizeof buf, "VEL %.1fX", speed_); label(b, buf, Color{0.8f, 0.95f, 1, 1}); continue; }
         label(b, c.id == kModeBtn ? (paint_ ? "MODO: PINTAR" : "MODO: MOVER") : c.label, white);
     }
     // valores dos ajustes (celula do meio das linhas 4, 5 e 6)
