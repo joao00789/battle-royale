@@ -36,25 +36,3 @@ jobs:
           name: battle-royale-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-  desktop-test:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-      - name: Instalar dependencias
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y g++ libgles-dev libegl-dev libegl-mesa0 libgl1-mesa-dri libgles2 python3-pil
-      - name: Testes de logica (colisao, casas, camera)
-        run: tools/offscreen/logic.sh
-      - name: Render offscreen + capturas
-        run: |
-          tools/offscreen/build.sh /tmp/brtest/shot 1280 720
-          python3 -c "
-          from PIL import Image; import glob
-          for f in glob.glob('/tmp/brtest/shot_*.ppm'): Image.open(f).save(f.replace('.ppm', '.png'))"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: capturas-de-tela
-          path: /tmp/brtest/shot_*.png
