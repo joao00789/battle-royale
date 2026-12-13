@@ -1,54 +1,41 @@
 # Battle Royale 3D — Motor próprio
 
-Jogo Battle Royale 3D para Android em C++17 + OpenGL ES 3.0, **sem game engine**. O APK sai pelo GitHub Actions.
+Jogo Battle Royale 3D para Android em C++17 + OpenGL ES 3.0 (GLSL ES 3.00), **sem game engine**.
+Direção de arte: natureza estilo anime (inspiração Ghibli): cel shading em 3 faixas, cores vivas, água "desenhada".
 
-## Status (versão 0.3 — visual anime, mapa grande, casas enterráveis)
-**Ainda não foi compilado com o NDK nem testado em celular** (veja "Testes").
+## Status (versão 0.3 — vegetação, água, mar e casas enterráveis)
+**Nunca foi compilado com o NDK nem rodado em aparelho Android.** Foi compilado e testado no PC (Mesa llvmpipe, GLES 3.2 por software). Veja "Testes".
 
-### O que mudou na 0.3
-- **Céu**: textura `anime-day-cloudy` (assets/sky_anime_day.png). A cor da névoa é lida da própria textura, então o horizonte do mar/terreno some no céu sem linha dura. Se a textura não carregar, usa o céu procedural antigo.
-- **Estilo anime**: sombreamento em 3 tons (sombra azul-violeta, tom base, luz quente) com borda suave e cores mais vivas.
-- **Folhas**: cada copa tem um núcleo sólido (acabou o "vazado", não se vê o céu através da árvore) e folhas pintadas em 3 tons chapados (sombra verde-azulada / verde / luz amarelo-limão). Cerejeira rosa mantida. Árvores distantes usam um modelo simples (LOD).
-- **Pedras**: o colisor agora segue o formato real de cada pedra (vários círculos nas pedras alongadas e nos grupos). Colisão roda todo frame, não só andando.
-- **Casas**: ocas, **sem porta** (só um vão com moldura), piso de madeira, empenas fechadas (corrige o telhado vazado), caixas e suporte com armas por dentro. O chão sob cada casa é aplainado. Colisão: 4 paredes com o vão livre. A câmera não fica do lado de fora da parede nem dentro da copa das árvores.
-- **Mapa**: 1280 m x 1280 m (antes 640 m). 9 vilas (antes 4), ~70 casas, floresta, troncos caídos, samambaias, cogumelos. Mar infinito até o horizonte.
-- **Água estilo desenho**: faixas de cor por profundidade, linhas de onda, brilhos, reflexo do céu, espuma em anéis. O bug da praia foi corrigido: a malha da água na costa usa a mesma grade do terreno, e a espuma é medida em metros até a linha d'água.
-- **Qualidade**: `Renderer::setQuality(Quality::Low|Medium|High)` (padrão Média) reduz distância de desenho e detalhes da água. Ainda **não há botão** na tela.
+- Mapa de **1280 m** (ilha ~800 m): praias, 3 montanhas, 3 lagos, 2 lagoas, 3 rios + 1 riacho que descem até o mar, 8 vilas (52 casas) ligadas por trilhas
+- **Céu**: o panorama `anime-day-cloudy` (assets/skybox), a névoa usa a cor do horizonte do próprio céu
+- **Árvores**: 7 variantes (redonda grande, alta, larga, pequena, tronco torto, densa, cerejeira) com raízes, galhos, copas de volumes + folhas em recorte (4 tons, realce amarelo-limão), LOD; palmeiras (2)
+- **Vegetação**: grama (3) e grama alta (2) com vento, arbustos (3), flores (3), samambaias (2), cogumelos (3), cobertura de chão/folhas/galhos (4), plantas tropicais (2), juncos e vitórias-régias (2)
+- **Pedras** (8 variantes: musgo, enterradas, grupos, de margem…) e **troncos caídos** (4), com colisão calculada a partir da malha real
+- **Casas entráveis** (4 tipos grandes: 3 retangulares de ~10 a 14 m e a casa em L de 14 x 12 m com teto plano, escada externa até o telhado andável e quartinho em cima): sem porta (vão aberto), piso, telhado fechado, janelas, chaminé, 3 caixas de loot por casa (`World::lootSpots()`)
+- **Água** (shader próprio por tipo: oceano, lago, lagoa, rio/riacho): profundidade por pixel lida do terreno, faixas de cor raso→fundo, ondas somadas, reflexo estilizado do céu, brilho do sol, linhas de onda desenhadas, espuma na margem
+- **Qualidade Baixa/Média/Alta** (`engine/renderer/Quality.h`): densidade da vegetação, distâncias de desenho, LOD, resolução do céu, malha e efeitos da água
+- Jogador (cápsula), câmera 3ª pessoa, HUD mobile (analógico, câmera, pulo, correr, minimapa)
 
-### Pendências conhecidas
-- Pontos de loot existem em `World::lootSpots()` (dentro das casas), mas **coletar armas/equipamentos ainda não está implementado**.
-- Não há contorno (outline) estilo anime; janelas são decoração (sem buraco na parede); a câmera dentro da casa fica bem perto do jogador.
-- Rios e lagos separados, ondas altas no mar e vento por região da missão original ainda não existem.
-- Desempenho no celular não medido. A partida gera o mundo no início (≈0,3 s + 0,9 s no PC; no celular será mais lento).
-
-## Painel debug (editor de mapa dentro do jogo)
-Botao **DEBUG** no canto superior direito. Abre o painel com:
-- **Relevo**: SUBIR, BAIXAR, MONTANHA (1 toque), APLANAR (vai para a ALTURA escolhida), SUAVIZAR
-- **Cor do chao**: GRAMA, AREIA, ROCHA, TRILHA, SEM COR (volta ao automatico)
-- **MODO: PINTAR / MOVER**: em PINTAR, tocar/arrastar no mundo aplica a ferramenta onde o dedo encosta no terreno (o analogico do canto esquerdo continua funcionando). Em MOVER, os controles do jogo voltam ao normal.
-- **RAIO / FORCA / ALTURA** com botoes `-` e `+`; **ZOOM +/-** (segurar) afasta a camera e inclina para ver o mapa de cima; `<` `>` (segurar) giram a camera
-- **DESFAZER**, **LIMPAR** (toque duas vezes), **SALVAR** e **ENVIAR**
-- **SALVAR** grava `mapa-alteracoes.txt` em `Android/data/com.battleroyale.game/files/` (o caminho aparece no painel) e o jogo **le esse arquivo ao abrir**, refazendo as alteracoes. **ENVIAR** abre o menu de compartilhar do Android com o mesmo texto (salvar em Arquivos, WhatsApp, colar na IA...). Para voltar ao mapa original: LIMPAR + SALVAR.
-- O .txt lista cada alteracao numerada (ferramenta, raio, intensidade, altura e todos os pontos x,z) e traz no cabecalho as regras de calculo, para uma IA conseguir reproduzir o mapa.
-- **VOAR** (coluna da esquerda do painel): liga o voo livre (sem gravidade nem colisao); **SOBE** / **DESCE** (segurar) mudam a altura e o botao de pulo tambem sobe. **VEL -/+** muda a velocidade (0,5x a 10x) de andar, correr e voar.
-- Limite: casas, arvores e pedras **nao** sobem/descem junto durante a edicao; so aparecem na nova altura quando o jogo e reaberto com o .txt salvo (o mundo e gerado depois de ler o arquivo).
-- Codigo: `game/world/MapEdit.*` (alteracoes, salvar/ler .txt), `game/debug/DebugPanel.*` (painel e toque), `UiRenderer::rect/text` (retangulos e fonte 5x7).
+## Como ver a cena de demonstração
+O jogo já nasce na **área de demonstração**, na margem leste do lago principal (-215, -40): lago com areia, árvores grandes e pequenas, grama baixa/alta, arbustos, flores, pedras e rochas com musgo, toras caídas, samambaias, plantas de água, e a primeira vila ao lado. Há casas para entrar andando para oeste/nordeste.
 
 ## Controles
-- Esquerda da tela: analógico · Direita: girar câmera · Botão grande: pular · Botão pequeno: correr (liga/desliga)
+Esquerda: analógico · Direita: arrastar para girar a câmera · botão grande: pular · botão pequeno: correr (liga/desliga)
 
 ## Compilar
-Suba ao GitHub, aba Actions, baixe o artifact `battle-royale-debug-apk`. O job `desktop-test` (opcional) roda os testes de lógica e gera capturas (`capturas-de-tela`).
+APK pelo GitHub Actions (`.github/workflows/android-build.yml`) → artifact `battle-royale-debug-apk`.
 
-## Testes (no PC)
-```
-tools/offscreen/logic.sh          # colisão com pedras, entrar nas casas, paredes, piso plano, câmera (sem GPU)
-tools/offscreen/build.sh          # renderiza com o Renderer real via Mesa (GLES 3.2) e salva capturas .ppm
-```
-Resultado desta versão: **logic.sh passou** (201 pedras: 0 invasões; 71 casas: todas enterráveis, 0 paredes atravessadas, 0 pisos desnivelados) e os shaders compilaram sem erro no Mesa. **Não verificado**: compilação com NDK real, shaders em GPU de celular (Mali/Adreno), FPS e memória no aparelho.
+## Testes (o que foi e o que NÃO foi feito)
+Feitos no PC com `tools/pc_harness/build_and_run.sh` (usa o `Renderer`/`World`/`Player` reais):
+- compilação de todo `engine/` e `game/` (sem `platform/` e `scenes/`) com `-Wall -Wextra`, sem erros
+- todos os shaders compilam e linkam (GLES 3.2 Mesa); `glGetError` = 0 ao final
+- capturas de câmera: spawn, demo, lago, árvore, pedra, casa (frente/fundo/lado/dentro), praia, mar, céu
+- lógica: objetos flutuando/enterrados (0), objetos dentro de casas (0), jogador chega ao loot passando pela porta (156/156), paredes bloqueiam, colisão de pedras (400/400), casas sobrepostas (0), escada/telhado/quartinho das casas em L (12/12), água funda bloqueia o jogador
+**Não feitos:** compilação com NDK, execução em Android, FPS e memória em aparelho. Números de tempo de quadro obtidos no PC são por software e **não representam** o celular.
 
 ## Estrutura
-- `engine/` — math, renderer (Shader, Mesh, Texture, Renderer, UiRenderer), input, platform (EGL, Assets, main Android), third_party (stb_image)
-- `game/` — world (ilha, terreno, água), assets (modelos procedurais), player, camera, scenes
-- `android/` — projeto Gradle; `android/app/src/main/assets/sky_anime_day.png` é o céu
-- `tools/offscreen/` — testes no PC
+- `engine/` — math, core (Assets/Log), renderer (Shader, Texture, Mesh, Renderer, Quality, UiRenderer), input, platform (EGL, Android)
+- `game/world/` — World (grade de alturas), TerrainRenderer (LOD), HouseSpec · `game/water/` — WaterBodies, WaterRenderer
+- `game/vegetation/` — Scatter (distribuição), VegetationRenderer (instancing) · `game/environment/` — SkyRenderer
+- `game/assets/` — modelos procedurais (árvores, plantas, pedras/toras, casas) · `game/shaders/` — todos os shaders
+- `game/player`, `game/camera`, `game/scenes` · `tools/pc_harness/` — testes no PC (fora do APK)

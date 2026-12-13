@@ -1,0 +1,140 @@
+// Harness de teste no PC: roda o Renderer real do jogo (GLES 3.x via Mesa/llvmpipe) e salva capturas PNG.
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <chrono>
+#include <string>
+#include <vector>
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+#include "renderer/Renderer.h"
+#include "world/World.h"
+#include "core/Assets.h"
+
+using namespace br;
+
+static CameraParams makeCam(Vec3 pos, Vec3 target, float fov = 1.0f) {
+    CameraParams c;
+    c.pos = pos;
+    c.forward = normalize(target - pos);
+    c.right = normalize(cross(c.forward, Vec3(0, 1, 0)));
+    c.up = cross(c.right, c.forward);
+    c.view = Mat4::lookAt(pos, target, Vec3(0, 1, 0));
+    c.fovY = fov;
+    return c;
+}
+
+static void save(const char* path, int w, int h) {
+    std::vector<unsigned char> px(size_t(w) * h * 4), flip(size_t(w) * h * 4);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    for (int y = 0; y < h; ++y) std::memcpy(&flip[size_t(y) * w * 4], &px[size_t(h - 1 - y) * w * 4], size_t(w) * 4);
+    for (size_t i = 3; i < flip.size(); i += 4) flip[i] = 255;
+    stbi_write_png(path, w, h, 4, flip.data(), w * 4);
+}
+
+int main(int argc, char** argv) {
+    std::string outDir = argc > 1 ? argv[1] : ".";
+    const int W = 1280, H = 720;
+    auto getPlat = (PFNEGLGETPLATFORMDISPLAYEXTPROC)eglGetProcAddress("eglGetPlatformDisplayEXT");
+    EGLDisplay d = getPlat(0x31DD, EGL_DEFAULT_DISPLAY, nullptr);
+    EGLint a, b;
+    if (!eglInitialize(d, &a, &b)) { std::fprintf(stderr, "EGL init falhou\n"); return 1; }
+    eglBindAPI(EGL_OPENGL_ES_API);
+    EGLint ca[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8,
+                   EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_NONE};
+    EGLConfig cfg; EGLint n; eglChooseConfig(d, ca, &cfg, 1, &n);
+    EGLint pa[] = {EGL_WIDTH, W, EGL_HEIGHT, H, EGL_NONE};
+    EGLSurface s = eglCreatePbufferSurface(d, cfg, pa);
+    EGLint cx[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    EGLContext c = eglCreateContext(d, cfg, EGL_NO_CONTEXT, cx);
+    eglMakeCurrent(d, s, s, c);
+    std::fprintf(stderr, "GL: %s | %s\n", glGetString(GL_VERSION), glGetString(GL_RENDERER));
+
+    assets::setRootDir(getenv("BR_ASSETS") ? getenv("BR_ASSETS") : "android/app/src/main/assets");
+    World world;
+    auto t0 = std::chrono::steady_clock::now();
+    world.generate(20261212u);
+    auto t1 = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "world.generate: %.0f ms, %zu props, %zu circ, %zu box\n", std::chrono::duration<double, std::milli>(t1 - t0).count(), world.props().size(), world.circles().size(), world.boxes().size());
+    Quality q = Quality::Medium;
+    if (getenv("QUALITY")) q = Quality(atoi(getenv("QUALITY")));
+    Renderer r;
+    if (!r.init(world, q)) { std::fprintf(stderr, "renderer.init falhou\n"); return 2; }
+    auto t2 = std::chrono::steady_clock::now();
+    std::fprintf(stderr, "renderer.init: %.0f ms\n", std::chrono::duration<double, std::milli>(t2 - t1).count());
+    r.resize(W, H);
+
+    struct Shot { const char* name; Vec3 pos, target; float time; };
+    std::vector<Shot> shots;
+    Vec3 sp = world.spawn();
+    Vec3 pl = sp;
+    Vec3 dc = world.demoCenter(); dc.y = world.terrainHeight(dc.x, dc.z);
+    auto lookDir = Vec3(std::sin(world.spawnYaw()), 0, std::cos(world.spawnYaw()));
+    shots.push_back({"spawn", sp - lookDir * 6.5f + Vec3(0, 3.5f, 0), sp + lookDir * 10.0f + Vec3(0, 1.5f, 0), 1.0f});
+    shots.push_back({"demo", dc + Vec3(0, 7, 22), dc + Vec3(-6, 1.5f, 0), 1.0f});
+    shots.push_back({"demo2", dc + Vec3(-18, 3.0f, 8), dc + Vec3(6, 2.0f, -4), 1.0f});
+    shots.push_back({"lake", dc + Vec3(-10, 2.2f, 0), dc + Vec3(-40, 0.3f, 0), 2.0f});
+    Vec3 tree(0,0,0), rock(0,0,0); bool ht=false, hr=false;
+    for (const Placement& p : world.props()) {
+        if (p.category == kTree && p.variant == 0 && !ht && std::hypot(p.pos.x - sp.x, p.pos.z - sp.z) < 60) { tree = p.pos; ht = true; }
+        if (p.category == kRock && !hr && std::hypot(p.pos.x - sp.x, p.pos.z - sp.z) < 60) { rock = p.pos; hr = true; }
+    }
+    shots.push_back({"tree", tree + Vec3(5, 2.5f, 7), tree + Vec3(0, 4.5f, 0), 1.0f});
+    shots.push_back({"rock", rock + Vec3(3.5f, 1.8f, 4.0f), rock + Vec3(0, 0.6f, 0), 1.0f});
+    if (!world.houses().empty()) {
+        const HouseInfo& h = world.houses()[0];
+        Vec3 hp(h.x, h.y, h.z), f(std::sin(h.yaw), 0, std::cos(h.yaw));
+        shots.push_back({"houseFront", hp + f * 19.0f + Vec3(0, 4.5f, 0), hp + Vec3(0, 1.6f, 0), 1.0f});
+        shots.push_back({"houseBack", hp - f * 18.0f + Vec3(6, 5.0f, 0), hp + Vec3(0, 2.0f, 0), 1.0f});
+        shots.push_back({"houseSide", hp + Vec3(f.z, 0, -f.x) * 20.0f + Vec3(0, 6.0f, 0), hp + Vec3(0, 2.0f, 0), 1.0f});
+        shots.push_back({"houseInside", hp + f * 1.0f + Vec3(0, 1.7f, 0), hp - f * 3.0f + Vec3(0, 1.0f, 0), 1.0f});
+    }
+    for (const HouseInfo& h : world.houses()) if (h.variant == 3) {
+        Vec3 hp(h.x, h.y, h.z), f(std::sin(h.yaw), 0, std::cos(h.yaw)), r(f.z, 0, -f.x);
+        shots.push_back({"houseL_top", hp + f * 22.0f + r * 10.0f + Vec3(0, 16.0f, 0), hp + Vec3(0, 1.5f, 0), 1.0f});
+        shots.push_back({"houseL_stairs", hp + r * 17.0f - f * 3.0f + Vec3(0, 5.0f, 0), hp + r * 7.0f - f * 3.0f + Vec3(0, 1.8f, 0), 1.0f});
+        shots.push_back({"houseL_back", hp - f * 20.0f + r * 6.0f + Vec3(0, 6.0f, 0), hp + Vec3(0, 2.0f, 0), 1.0f});
+        float lx = -4.3f, lz = 4.6f;  // dentro da ala esquerda, olhando para o fundo
+        Vec3 inP = hp + Vec3(std::cos(h.yaw) * lx + std::sin(h.yaw) * lz, 1.7f, -std::sin(h.yaw) * lx + std::cos(h.yaw) * lz);
+        shots.push_back({"houseL_inside", inP, inP - f * 6.0f - Vec3(0, 0.6f, 0) + r * 3.0f, 1.0f});
+        break;
+    }
+    Vec3 beach(0,0,0);
+    for (int ang = 0; ang < 360 && beach.y == 0; ang += 5)
+        for (float rr = 20; rr < 600; rr += 2) {
+            float x = sp.x + std::cos(ang * 0.01745f) * rr, z = sp.z + std::sin(ang * 0.01745f) * rr;
+            if (world.terrainHeight(x, z) < 0.35f && std::fabs(x) < 600 && std::fabs(z) < 600) { beach = Vec3(x, world.terrainHeight(x, z), z); break; }
+        }
+    Vec3 bdir = normalize(Vec3(beach.x - sp.x, 0, beach.z - sp.z));
+    shots.push_back({"beach", beach - bdir * 9.0f + Vec3(0, 2.8f, 0), beach + bdir * 8.0f, 2.0f});
+    shots.push_back({"sea", beach - bdir * 3.0f + Vec3(0, 1.8f, 0), beach + bdir * 60.0f + Vec3(0, 1.0f, 0), 3.0f});
+    shots.push_back({"overview", Vec3(0, 330, -520), Vec3(0, 0, 0), 1.0f});
+    shots.push_back({"sky", sp + Vec3(0, 1.8f, 0), sp + Vec3(40, 25.0f, 20), 1.0f});
+
+    // argumentos extras: nomes de shots a gerar
+    for (const Shot& sh : shots) {
+        if (argc > 2) { bool want = false; for (int i = 2; i < argc; ++i) if (!std::strcmp(argv[i], sh.name)) want = true; if (!want) continue; }
+        CameraParams cam = makeCam(sh.pos, sh.target);
+        for (int f = 0; f < 2; ++f) r.render(cam, Vec3(9999, 0, 9999), 0.0f, sh.time);  // jogador fora de cena
+        glFinish();
+        std::string p = outDir + "/" + sh.name + ".png";
+        save(p.c_str(), W, H);
+        std::fprintf(stderr, "salvo %s\n", p.c_str());
+    }
+    // benchmark simples (CPU software, so serve para comparar antes/depois)
+    {
+        CameraParams cam = makeCam(sp - lookDir * 6.5f + Vec3(0, 3.5f, 0), sp + lookDir * 10.0f + Vec3(0, 1.5f, 0));
+        auto a0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < 10; ++i) r.render(cam, pl, 0.0f, 1.0f);
+        glFinish();
+        auto a1 = std::chrono::steady_clock::now();
+        std::fprintf(stderr, "draw calls aprox: %d\n", r.lastDrawCalls()); std::fprintf(stderr, "render medio (llvmpipe, 1280x720): %.1f ms\n", std::chrono::duration<double, std::milli>(a1 - a0).count() / 10.0);
+    }
+    GLenum err = glGetError();
+    std::fprintf(stderr, "glGetError final: 0x%x\n", err);
+    r.shutdown();
+    return 0;
+}

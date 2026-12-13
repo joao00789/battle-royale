@@ -24,6 +24,7 @@ struct Vec3 {
     Vec3 operator+(const Vec3& o) const { return {x + o.x, y + o.y, z + o.z}; }
     Vec3 operator-(const Vec3& o) const { return {x - o.x, y - o.y, z - o.z}; }
     Vec3 operator*(float s) const { return {x * s, y * s, z * s}; }
+    Vec3 operator*(const Vec3& o) const { return {x * o.x, y * o.y, z * o.z}; }
     Vec3& operator+=(const Vec3& o) { x += o.x; y += o.y; z += o.z; return *this; }
 };
 
@@ -83,6 +84,36 @@ struct Mat4 {
     static Mat4 trs(const Vec3& p, float yaw, float s) {
         Mat4 r = rotateY(yaw);
         for (int i = 0; i < 3; ++i) { r.m[i] *= s; r.m[4 + i] *= s; r.m[8 + i] *= s; }
+        r.m[12] = p.x; r.m[13] = p.y; r.m[14] = p.z;
+        return r;
+    }
+
+    // posicao * (eixo Y alinhado a 'up', ex.: normal do terreno) * giro 'yaw' * escala por eixo
+    static Mat4 trs(const Vec3& p, const Vec3& up, float yaw, const Vec3& sc) {
+        Vec3 u = normalize(up);
+        // Rodrigues: gira (0,1,0) para u
+        Vec3 axis = cross(Vec3(0, 1, 0), u);
+        float s = length(axis), c = u.y;
+        float R[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+        if (s > 1e-6f) {
+            Vec3 k = axis * (1.0f / s);
+            float t = 1.0f - c;
+            R[0][0] = c + k.x * k.x * t;       R[0][1] = k.x * k.y * t - k.z * s; R[0][2] = k.x * k.z * t + k.y * s;
+            R[1][0] = k.y * k.x * t + k.z * s; R[1][1] = c + k.y * k.y * t;       R[1][2] = k.y * k.z * t - k.x * s;
+            R[2][0] = k.z * k.x * t - k.y * s; R[2][1] = k.z * k.y * t + k.x * s; R[2][2] = c + k.z * k.z * t;
+        }
+        float cy = std::cos(yaw), sy = std::sin(yaw);
+        // colunas da rotacao em Y (x', y', z') = (cy,0,-sy), (0,1,0), (sy,0,cy)
+        const float Y[3][3] = {{cy, 0, sy}, {0, 1, 0}, {-sy, 0, cy}};  // Y[linha][coluna]
+        Mat4 r = identity();
+        for (int col = 0; col < 3; ++col) {
+            float scl = col == 0 ? sc.x : (col == 1 ? sc.y : sc.z);
+            for (int row = 0; row < 3; ++row) {
+                float v = 0;
+                for (int k = 0; k < 3; ++k) v += R[row][k] * Y[k][col];
+                r.m[col * 4 + row] = v * scl;
+            }
+        }
         r.m[12] = p.x; r.m[13] = p.y; r.m[14] = p.z;
         return r;
     }

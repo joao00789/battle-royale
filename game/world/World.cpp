@@ -1,98 +1,111 @@
 #include "world/World.h"
 #include <algorithm>
 #include <cmath>
-#include "assets/ProceduralModels.h"
+#include <thread>
 #include "math/Noise.h"
-#include "world/MapEdit.h"
+#include "vegetation/Scatter.h"
+#include "water/WaterBodies.h"
 
 namespace br {
 
 namespace {
-constexpr float kHalf = World::kSize * 0.5f;
-constexpr float kS = World::kScale;
+constexpr float kHalf = kWorldSize * 0.5f;
 constexpr float kOccCell = 10.0f;
-constexpr int kOccN = int(World::kSize / kOccCell) + 2;
+constexpr int kOccN = 132;
 constexpr float kCasterCell = 16.0f;
-constexpr int kCasterN = int(World::kSize / kCasterCell) + 2;
+constexpr int kCasterN = 84;
+
+// Plataformas de construcao (terreno aplainado sob casas). Estado global porque World::height e estatica;
+// e preenchido em World::generate e so lido depois disso.
+std::vector<Pad> g_pads;
 
 int gridIndex(float v, float cell, int n) {
     int i = static_cast<int>(std::floor((v + kHalf) / cell));
     return std::max(0, std::min(n - 1, i));
 }
+}  // namespace
 
-// ---- Plataformas planas sob as casas (o piso interno precisa ficar na altura do chao) ----
-struct Pad { float x, z, c, s, hx, hz, h; };
-constexpr float kPadCell = 32.0f;
-constexpr int kPadN = int(World::kSize / kPadCell) + 2;
-constexpr float kPadBlend = 3.0f;
-std::vector<Pad> g_pads;
-std::vector<std::vector<int>> g_padGrid;
-
-void clearPads() {
-    g_pads.clear();
-    g_padGrid.assign(size_t(kPadN) * kPadN, {});
+float World::height(float x, float z) {
+    float h = WaterBodies::get().carve(x, z, baseHeight(x, z));
+    // varias plataformas podem se sobrepor: o nivel e uma media ponderada com peso w^8, entao a plataforma mais
+    // proxima domina e o piso sob cada casa fica plano (antes uma casa vizinha "desfazia" a plataforma da outra)
+    float num = 0.0f, den = 0.0f, wmax = 0.0f;
+    for (const Pad& p : g_pads) {
+        float dx = x - p.x, dz = z - p.z, d2 = dx * dx + dz * dz;
+        if (d2 >= p.outer * p.outer) continue;
+        float w = 1.0f - smoothstepf(p.inner, p.outer, std::sqrt(d2));
+        float w2 = w * w, w4 = w2 * w2, w8 = w4 * w4;
+        num += w8 * p.level; den += w8; wmax = std::max(wmax, w);
+    }
+    if (den > 0.0f) h = lerpf(h, num / den, wmax);
+    return h;
 }
 
-void addPad(float x, float z, float yaw, float hx, float hz, float h) {
-    g_pads.push_back({x, z, std::cos(yaw), std::sin(yaw), hx, hz, h});
-    const float R = std::sqrt(hx * hx + hz * hz) + kPadBlend;
-    int i0 = gridIndex(x - R, kPadCell, kPadN), i1 = gridIndex(x + R, kPadCell, kPadN);
-    int j0 = gridIndex(z - R, kPadCell, kPadN), j1 = gridIndex(z + R, kPadCell, kPadN);
-    for (int j = j0; j <= j1; ++j)
-        for (int i = i0; i <= i1; ++i) g_padGrid[size_t(j) * kPadN + i].push_back(int(g_pads.size()) - 1);
+// ------------------------------------------------------------------ grade de alturas
+void World::buildHeightGrid() {
+    grid_.assign(size_t(kGridN) * kGridN, 0.0f);
+    unsigned nt = std::max(1u, std::min(4u, std::thread::hardware_concurrency()));
+    auto work = [this](int j0, int j1) {
+        for (int j = j0; j < j1; ++j)
+            for (int i = 0; i < kGridN; ++i)
+                grid_[size_t(j) * kGridN + i] = height(-kHalf + float(i) * kCell, -kHalf + float(j) * kCell);
+    };
+    std::vector<std::thread> threads;
+    int rowsPer = (kGridN + int(nt) - 1) / int(nt);
+    for (unsigned t = 0; t < nt; ++t) {
+        int j0 = int(t) * rowsPer, j1 = std::min(kGridN, j0 + rowsPer);
+        if (j0 < j1) threads.emplace_back(work, j0, j1);
+    }
+    for (std::thread& t : threads) t.join();
 }
 
-float applyPads(float x, float z, float h) {
-    if (g_padGrid.empty()) return h;
-    const std::vector<int>& cell = g_padGrid[size_t(gridIndex(z, kPadCell, kPadN)) * kPadN + gridIndex(x, kPadCell, kPadN)];
-    for (int idx : cell) {
-        const Pad& p = g_pads[idx];
-        float dx = x - p.x, dz = z - p.z;
-        float lx = p.c * dx - p.s * dz, lz = p.s * dx + p.c * dz;
-        float qx = std::max(std::fabs(lx) - p.hx, 0.0f), qz = std::max(std::fabs(lz) - p.hz, 0.0f);
-        float d = std::sqrt(qx * qx + qz * qz);
-        float w = 1.0f - smoothstepf(0.0f, kPadBlend, d);
-        if (w > 0.0f) h = lerpf(h, p.h, w);
+float World::terrainHeight(float x, float z) const {
+    float gx = clampf((x + kHalf) / kCell, 0.0f, float(kGridCells) - 1e-3f);
+    float gz = clampf((z + kHalf) / kCell, 0.0f, float(kGridCells) - 1e-3f);
+    int i = int(gx), j = int(gz);
+    float fx = gx - float(i), fz = gz - float(j);
+    const float* g = grid_.data();
+    float ha = g[size_t(j) * kGridN + i], hc = g[size_t(j) * kGridN + i + 1];
+    float hb = g[size_t(j + 1) * kGridN + i], hd = g[size_t(j + 1) * kGridN + i + 1];
+    // mesma divisao em triangulos da malha: (a,b,c) e (c,b,d), diagonal de c=(1,0) ate b=(0,1)
+    if (fx + fz <= 1.0f) return ha + fx * (hc - ha) + fz * (hb - ha);
+    return hd + (1.0f - fx) * (hb - hd) + (1.0f - fz) * (hc - hd);
+}
+
+float World::groundHeight(float x, float z, float y) const {
+    float h = terrainHeight(x, z);
+    for (const HouseInfo& hi : houses_) {
+        float dx = x - hi.x, dz = z - hi.z;
+        if (dx * dx + dz * dz > 170.0f) continue;
+        float c = std::cos(hi.yaw), s = std::sin(hi.yaw);
+        float lx = c * dx - s * dz, lz = s * dx + c * dz;
+        if (houseFloor(hi.variant, lx, lz)) h = std::max(h, hi.y + kFloorTop);
+        if (hi.variant == 3) {  // casa em L: escada externa e telhado andavel
+            float st = lhouse::stairHeight(lx, lz);
+            if (st > 0.0f) h = std::max(h, hi.y + st);
+            if (y > hi.y + 2.4f && lhouse::onRoof(lx, lz)) h = std::max(h, hi.y + lhouse::kRoofTop);
+        }
     }
     return h;
 }
 
-// Terreno plano o suficiente para uma construcao?
-bool isBuildable(float x, float z, float radius) {
-    float h = World::height(x, z);
-    if (h < 1.8f || h > 7.5f) return false;
-    if (World::slope(x, z) > 0.22f) return false;
-    for (int i = 0; i < 8; ++i) {
-        float a = 2.0f * kPi * float(i) / 8.0f;
-        float hi = World::height(x + std::cos(a) * radius, z + std::sin(a) * radius);
-        if (std::fabs(hi - h) > 1.3f) return false;
-    }
-    return true;
-}
-}  // namespace
-
-float World::baseHeight(float x, float z) {
-    float d = std::sqrt(x * x + z * z) / (230.0f * kS);
-    float n1 = fbm(x * 0.008f / kS + 10.0f, z * 0.008f / kS - 5.0f, 3, 11);
-    float shape = d + (n1 - 0.5f) * 0.55f;
-    float s = 1.0f - shape;  // positivo = terra firme
-    if (s < 0.0f) return -7.0f * smoothstepf(0.0f, 0.5f, -s);
-    float base = 3.5f * smoothstepf(0.0f, 0.5f, s);
-    float hills = std::max(0.0f, fbm(x * 0.012f / kS + 3.0f, z * 0.012f / kS + 7.0f, 4, 23) - 0.47f) * 42.0f *
-                  smoothstepf(0.15f, 0.5f, s);
-    float detail = (fbm(x * 0.05f, z * 0.05f, 3, 31) - 0.5f) * 1.6f * smoothstepf(0.05f, 0.2f, s);
-    return base + hills + detail;
+Vec3 World::normalAt(float x, float z) const {
+    const float e = kCell;
+    float dx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
+    float dz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
+    return normalize(Vec3(-dx, 1.0f, -dz));
 }
 
-float World::height(float x, float z) {
-    return applyPads(x, z, baseHeight(x, z) + mapedit::heightDelta(x, z));
-}
-
-float World::slope(float x, float z) {
-    const float e = 0.8f;
-    float dx = (height(x + e, z) - height(x - e, z)) / (2.0f * e);
-    float dz = (height(x, z + e) - height(x, z - e)) / (2.0f * e);
+float World::slopeAt(float x, float z) const {
+    const float e = kCell;
+    float dx = (terrainHeight(x + e, z) - terrainHeight(x - e, z)) / (2 * e);
+    float dz = (terrainHeight(x, z + e) - terrainHeight(x, z - e)) / (2 * e);
     return std::sqrt(dx * dx + dz * dz);
+}
+
+// ------------------------------------------------------------------ cores e regioes
+float World::forestAmount(float x, float z) const {
+    return smoothstepf(0.45f, 0.62f, fbm(x * 0.016f + 50.0f, z * 0.016f + 80.0f, 3, 51));
 }
 
 float World::pathFactor(float x, float z) const {
@@ -110,6 +123,15 @@ float World::pathFactor(float x, float z) const {
     return 1.0f - smoothstepf(w, w + 1.2f, d);
 }
 
+float World::waterDistance(float x, float z, float h, float* levelOut) const {
+    float lv = 0.0f;
+    float fd = WaterBodies::get().freshDistance(x, z, &lv);
+    float sea = h / 0.05f;  // aproximacao: praia com ~5% de inclinacao
+    if (sea < fd) { lv = 0.0f; fd = sea; }
+    if (levelOut) *levelOut = lv;
+    return fd;
+}
+
 float World::shadowAt(float x, float z) const {
     if (casterGrid_.empty()) return 0.0f;
     int ci = gridIndex(x, kCasterCell, kCasterN), cj = gridIndex(z, kCasterCell, kCasterN);
@@ -121,45 +143,56 @@ float World::shadowAt(float x, float z) const {
             for (int idx : casterGrid_[j * kCasterN + i]) {
                 const Caster& c = casters_[idx];
                 float dx = x - c.x, dz = z - c.z;
-                float d = std::sqrt(dx * dx + dz * dz);
-                if (d < c.r) sum += c.strength * (1.0f - smoothstepf(0.25f * c.r, c.r, d));
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= c.r * c.r) continue;
+                float d = std::sqrt(d2);
+                sum += c.strength * (1.0f - smoothstepf(0.25f * c.r, c.r, d));
             }
         }
     }
     return std::min(sum, 1.0f);
 }
 
+// Paleta anime (inspirada em cenarios de animacao japonesa): verdes quentes e vivos, areia dourada, sombras azuladas.
 Vec3 World::terrainColor(float x, float z, float h, float sl) const {
-    float n = fbm(x * 0.09f, z * 0.09f, 3, 41);
-    float n2 = fbm(x * 0.5f, z * 0.5f, 2, 43);
-    const Vec3 sandDry(0.92f, 0.80f, 0.58f), sandWet(0.74f, 0.62f, 0.44f);
-    const Vec3 grassA(0.44f, 0.80f, 0.22f), grassB(0.20f, 0.62f, 0.30f), grassC(0.80f, 0.88f, 0.30f);
-    const Vec3 rock(0.56f, 0.53f, 0.52f), dirt(0.64f, 0.48f, 0.32f);
+    float n = fbm(x * 0.07f, z * 0.07f, 3, 41);
+    float n2 = fbm(x * 0.45f, z * 0.45f, 2, 43);
+    const Vec3 sandDry(1.00f, 0.90f, 0.66f), sandWet(0.82f, 0.70f, 0.48f);
+    const Vec3 grassA(0.52f, 0.80f, 0.24f), grassB(0.34f, 0.68f, 0.24f), grassC(0.80f, 0.88f, 0.30f), grassForest(0.22f, 0.52f, 0.26f);
+    const Vec3 rock(0.60f, 0.57f, 0.58f), dirt(0.74f, 0.55f, 0.34f);
 
-    Vec3 grass = lerp(lerp(grassB, grassA, smoothstepf(0.3f, 0.7f, n)), grassC, smoothstepf(0.62f, 0.85f, n2) * 0.45f);
+    float forest = forestAmount(x, z);
+    Vec3 grass = lerp(lerp(grassB, grassA, smoothstepf(0.3f, 0.7f, n)), grassC, smoothstepf(0.6f, 0.85f, n2) * 0.5f);
+    grass = lerp(grass, grassForest, forest * 0.55f);
+
+    float fresh = WaterBodies::get().freshDistance(x, z);
+    // areia: praia do mar (altura) e margens de lagos/rios (distancia da agua)
+    float seaSand = 1.0f - smoothstepf(0.9f, 1.7f, h + (n - 0.5f) * 0.9f);
+    float lakeSand = 1.0f - smoothstepf(1.0f, 5.0f + 3.0f * n, fresh);
+    float sandAmt = std::max(seaSand, lakeSand);
+    float wet = 1.0f - smoothstepf(0.0f, 1.8f + n, std::min(fresh, h / 0.05f));
     Vec3 sand = lerp(sandWet, sandDry, smoothstepf(0.0f, 0.6f, h));
-    float sandAmt = 1.0f - smoothstepf(0.9f, 1.7f, h + (n - 0.5f) * 0.9f);
+    sand = lerp(sand, sandWet, wet * 0.8f);
     Vec3 c = lerp(grass, sand, sandAmt);
     c = lerp(c, rock, smoothstepf(0.5f, 0.85f, sl));
-    c = lerp(c, rock * 0.9f, smoothstepf(10.0f, 14.0f, h) * 0.6f);
+    c = lerp(c, rock * 0.9f, smoothstepf(26.0f, 34.0f, h) * 0.6f);
 
     float pf = pathFactor(x, z) * smoothstepf(0.4f, 0.9f, h);
     c = lerp(c, dirt * (0.92f + 0.16f * n2), pf * 0.9f);
 
-    if (int pt = mapedit::paintAt(x, z)) {  // cor pintada no painel debug
-        c = pt == 1 ? grass : pt == 2 ? sand : pt == 3 ? rock : dirt * (0.92f + 0.16f * n2);
-    }
-
     float sh = shadowAt(x, z);
-    c = lerp(c, mul(c, Vec3(0.60f, 0.68f, 0.82f)), sh);
+    c = lerp(c, mul(c, Vec3(0.58f, 0.70f, 0.86f)), sh);
     return c;
 }
 
+// ------------------------------------------------------------------ ocupacao
 bool World::isFree(float x, float z, float r) const {
     if (pathFactor(x, z) > 0.12f) return false;
     int ci = gridIndex(x, kOccCell, kOccN), cj = gridIndex(z, kOccCell, kOccN);
-    for (int dj = -1; dj <= 1; ++dj) {
-        for (int di = -1; di <= 1; ++di) {
+    // casas tem raio de ocupacao ~13-14 m (> celula de 10 m): a busca precisa cobrir r + o maior raio, senao casas vizinhas se sobrepoem
+    const int n = std::min(4, int((r + 16.0f) / kOccCell) + 1);
+    for (int dj = -n; dj <= n; ++dj) {
+        for (int di = -n; di <= n; ++di) {
             int i = ci + di, j = cj + dj;
             if (i < 0 || j < 0 || i >= kOccN || j >= kOccN) continue;
             for (int idx : occGrid_[j * kOccN + i]) {
@@ -177,9 +210,7 @@ void World::addOcc(float x, float z, float r) {
     occGrid_[gridIndex(z, kOccCell, kOccN) * kOccN + gridIndex(x, kOccCell, kOccN)].push_back(int(occ_.size()) - 1);
 }
 
-void World::addCaster(float x, float z, float r, float strength) {
-    casters_.push_back({x, z, r, strength});
-}
+void World::addCaster(float x, float z, float r, float strength) { casters_.push_back({x, z, r, strength}); }
 
 void World::buildCasterGrid() {
     casterGrid_.assign(kCasterN * kCasterN, {});
@@ -188,344 +219,171 @@ void World::buildCasterGrid() {
             .push_back(int(i));
 }
 
-void World::addProp(int cat, int var, float x, float z, float yOffset, float yaw, float scale, const Vec3& tint) {
-    props_.push_back({cat, var, Vec3(x, height(x, z) + yOffset, z), yaw, scale, tint});
+void World::addProp(const Placement& p) { props_.push_back(p); }
+
+// Terreno plano o suficiente para uma construcao (usa a funcao exata: ainda nao existe a grade)
+bool World::isBuildable(float x, float z, float radius) const {
+    float h = height(x, z);
+    if (h < 2.0f || h > 8.5f) return false;
+    if (WaterBodies::get().freshDistance(x, z) < radius + 8.0f) return false;
+    float lo = h, hi = h;
+    for (int i = 0; i < 8; ++i) {
+        float a = 2.0f * kPi * float(i) / 8.0f;
+        float hh = height(x + std::cos(a) * radius, z + std::sin(a) * radius);
+        lo = std::min(lo, hh); hi = std::max(hi, hh);
+    }
+    return hi - lo < 1.5f;
 }
 
-void World::clipCamera(const Vec3& target, Vec3& cam) const {
-    const float margin = 0.30f;
-    float dxw = cam.x - target.x, dzw = cam.z - target.z;
-    float len = std::sqrt(dxw * dxw + dzw * dzw + (cam.y - target.y) * (cam.y - target.y));
-    if (len < 1e-4f) return;
-    float bestT = 1.0f;
-    for (const BoxCollider& b : boxes_) {
-        float cx = b.x - target.x, cz = b.z - target.z;
-        if (cx * cx + cz * cz > (len + 8.0f) * (len + 8.0f)) continue;
-        if (target.y < b.y0 || target.y > b.y1) continue;
-        float c = std::cos(b.yaw), s = std::sin(b.yaw);
-        auto toLocal = [&](float wx, float wz, float& lx, float& lz) {
-            float dx = wx - b.x, dz = wz - b.z;
-            lx = c * dx - s * dz; lz = s * dx + c * dz;
-        };
-        float ax, az, bx, bz;
-        toLocal(target.x, target.z, ax, az);
-        toLocal(cam.x, cam.z, bx, bz);
-        float hx = b.hx + margin, hz = b.hz + margin;
-        if (std::fabs(ax) < hx && std::fabs(az) < hz) continue;  // alvo ja "dentro": ignora
-        float t0 = 0.0f, t1 = 1.0f;
-        const float o[2] = {ax, az}, d[2] = {bx - ax, bz - az}, h[2] = {hx, hz};
-        bool hit = true;
-        for (int k = 0; k < 2 && hit; ++k) {
-            if (std::fabs(d[k]) < 1e-6f) { if (std::fabs(o[k]) > h[k]) hit = false; continue; }
-            float ta = (-h[k] - o[k]) / d[k], tb = (h[k] - o[k]) / d[k];
-            if (ta > tb) std::swap(ta, tb);
-            t0 = std::max(t0, ta); t1 = std::min(t1, tb);
-            if (t0 > t1) hit = false;
+// ------------------------------------------------------------------ vilas e casas
+void World::placeVillagesAndHouses(uint32_t seed) {
+    Rng rng(seed ^ 0x9e3779b9u);
+
+    // vila inicial: ao lado do lago da area de demonstracao
+    {
+        float bx = demoCenter_.x + 62.0f, bz = demoCenter_.z - 18.0f;
+        for (int a = 0; a < 400 && villages_.empty(); ++a) {
+            float x = bx + rng.range(-40.0f, 40.0f), z = bz + rng.range(-50.0f, 50.0f);
+            if (isBuildable(x, z, 16.0f)) villages_.push_back({x, z});
         }
-        if (hit && t0 < bestT) bestT = t0;
     }
-    // copas das arvores: a camera para na borda da copa em vez de entrar nela (tela toda verde)
-    for (const Canopy& c : canopies_) {
-        float ox = target.x - c.x, oy = target.y - c.y, oz = target.z - c.z;
-        float dx = cam.x - target.x, dy = cam.y - target.y, dz = cam.z - target.z;
-        float a = dx * dx + dy * dy + dz * dz;
-        float bq = ox * dx + oy * dy + oz * dz;
-        float cq = ox * ox + oy * oy + oz * oz - c.r * c.r;
-        if (cq <= 0.0f) continue;                       // alvo ja dentro da esfera: ignora
-        float disc = bq * bq - a * cq;
-        if (disc < 0.0f) continue;
-        float t = (-bq - std::sqrt(disc)) / a;
-        if (t > 0.0f && t < bestT) bestT = t;
-    }
-    if (bestT < 1.0f) {
-        float t = std::max(bestT - 0.02f, 0.9f / len);  // nunca mais perto que ~0,9 m do jogador
-        t = std::min(t, bestT);
-        cam = Vec3(target.x + (cam.x - target.x) * t, target.y + (cam.y - target.y) * t, target.z + (cam.z - target.z) * t);
-    }
-}
-
-void World::generate(uint32_t seed) {
-    props_.clear(); circles_.clear(); boxes_.clear(); paths_.clear();
-    villages_.clear(); lootSpots_.clear(); canopies_.clear(); occ_.clear(); casters_.clear();
-    occGrid_.assign(size_t(kOccN) * kOccN, {});
-    casterGrid_.clear();
-    clearPads();
-    Rng rng(seed);
-
-    // ---- Vilas ----
-    const int kVillages = 9;
-    for (int attempt = 0; attempt < 16000 && int(villages_.size()) < kVillages; ++attempt) {
-        float x = rng.range(-210.0f * kS, 210.0f * kS), z = rng.range(-210.0f * kS, 210.0f * kS);
-        if (!isBuildable(x, z, 14.0f)) continue;
-        bool far = true;
-        for (const Village& v : villages_)
-            if (std::hypot(v.x - x, v.z - z) < 110.0f) far = false;
-        if (far) villages_.push_back({x, z});
+    for (int attempt = 0; attempt < 8000 && villages_.size() < 8; ++attempt) {
+        float x = rng.range(-380.0f, 380.0f), z = rng.range(-380.0f, 380.0f);
+        if (!isBuildable(x, z, 16.0f)) continue;
+        bool ok = true;
+        for (const Village& v : villages_) if (std::hypot(v.x - x, v.z - z) < 150.0f) ok = false;
+        if (ok) villages_.push_back({x, z});
     }
     if (villages_.empty()) villages_.push_back({0.0f, 0.0f});
-    // ordena por vizinho mais proximo (trilhas mais curtas e naturais)
-    for (size_t i = 0; i + 1 < villages_.size(); ++i) {
-        size_t best = i + 1;
-        float bd = 1e18f;
-        for (size_t j = i + 1; j < villages_.size(); ++j) {
-            float d = std::hypot(villages_[j].x - villages_[i].x, villages_[j].z - villages_[i].z);
-            if (d < bd) { bd = d; best = j; }
+
+    // trilhas de terra: cada vila liga a mais proxima ainda nao ligada (curvas suaves)
+    {
+        std::vector<int> order = {0};
+        std::vector<bool> used(villages_.size(), false);
+        used[0] = true;
+        for (size_t k = 1; k < villages_.size(); ++k) {
+            const Village& cur = villages_[size_t(order.back())];
+            int best = -1; float bd = 1e9f;
+            for (size_t j = 0; j < villages_.size(); ++j)
+                if (!used[j]) { float d = std::hypot(villages_[j].x - cur.x, villages_[j].z - cur.z); if (d < bd) { bd = d; best = int(j); } }
+            used[size_t(best)] = true; order.push_back(best);
         }
-        std::swap(villages_[i + 1], villages_[best]);
+        for (size_t i = 0; i + 1 < order.size(); ++i) {
+            const Village a = villages_[size_t(order[i])], b = villages_[size_t(order[i + 1])];
+            float dx = b.x - a.x, dz = b.z - a.z, len = std::sqrt(dx * dx + dz * dz) + 1e-6f;
+            float px = -dz / len, pz = dx / len;
+            float amp = rng.range(5.0f, 12.0f), phase = rng.range(0.0f, 6.28f);
+            const int segs = std::max(12, int(len / 12.0f));
+            float prevX = a.x, prevZ = a.z;
+            for (int s = 1; s <= segs; ++s) {
+                float t = float(s) / float(segs);
+                float off = std::sin(t * 2.0f * kPi + phase) * amp * std::sin(t * kPi);
+                float cx = a.x + dx * t + px * off, cz = a.z + dz * t + pz * off;
+                paths_.push_back({prevX, prevZ, cx, cz});
+                prevX = cx; prevZ = cz;
+            }
+        }
     }
 
-    // ---- Trilhas de terra ligando as vilas (com curvas suaves) ----
-    for (size_t i = 0; i + 1 < villages_.size(); ++i) {
-        const Village a = villages_[i], b = villages_[i + 1];
-        float dx = b.x - a.x, dz = b.z - a.z, len = std::sqrt(dx * dx + dz * dz) + 1e-6f;
-        float px = -dz / len, pz = dx / len;  // perpendicular
-        float amp = rng.range(4.0f, 9.0f) * 1.5f, phase = rng.range(0.0f, 6.28f);
-        const int segs = 24;
-        float prevX = a.x, prevZ = a.z;
-        for (int s = 1; s <= segs; ++s) {
-            float t = float(s) / float(segs);
-            float off = std::sin(t * 2.0f * kPi + phase) * amp * std::sin(t * kPi);
-            float cx = a.x + dx * t + px * off, cz = a.z + dz * t + pz * off;
-            paths_.push_back({prevX, prevZ, cx, cz});
-            prevX = cx; prevZ = cz;
-        }
-    }
-
-    // ---- Casas (ocas, sem porta: o jogador entra pelo vao da frente para coletar armas e equipamentos) ----
+    // casas: terreno aplainado sob cada uma (plataforma), porta aberta virada para o centro da vila
     for (const Village& v : villages_) {
         int want = 6 + rng.rangeInt(0, 3), placed = 0;
-        for (int attempt = 0; attempt < 500 && placed < want; ++attempt) {
-            float ang = rng.range(0.0f, 2.0f * kPi), rad = rng.range(8.0f, 28.0f);
+        for (int attempt = 0; attempt < 1500 && placed < want; ++attempt) {
+            float ang = rng.range(0.0f, 2.0f * kPi), rad = rng.range(10.0f, 46.0f);
             float x = v.x + std::cos(ang) * rad, z = v.z + std::sin(ang) * rad;
-            int variant = rng.rangeInt(0, 2);
-            float hw = kHouseHalfW[variant], hd = kHouseHalfD[variant];
-            float footprint = std::max(hw, hd) + 2.6f;  // folga p/ plataforma plana + rampa de 3 m sem tocar na casa vizinha
-            if (!isBuildable(x, z, footprint)) continue;
+            int variant = rng.uniform() < 0.45f ? 3 : rng.rangeInt(0, 2);  // ~45% das casas sao em L
+            const HouseSpec& sp = kHouses[variant];
+            float corner = std::hypot(sp.hw, sp.hd);
+            float footprint = corner + 3.2f;
+            if (!isBuildable(x, z, footprint + 3.0f)) continue;
             if (!isFree(x, z, footprint)) continue;
             float yaw = std::atan2(v.x - x, v.z - z) + rng.range(-0.35f, 0.35f);
-            float c = std::cos(yaw), s = std::sin(yaw);
-            // chao plano sob a casa: o piso interno fica 5 cm acima do terreno
-            const float H = baseHeight(x, z);
-            addPad(x, z, yaw, hw + 1.0f, hd + 1.4f, H);
-            const float originY = H + 0.05f - kHouseFloorY;
-            props_.push_back({kHouse, variant, Vec3(x, originY, z), yaw, 1.0f, Vec3(1, 1, 1)});
+            float level = height(x, z);
+            // nivel = media de cinco pontos (centro e quatro cantos): a plataforma fica no meio do terreno
+            float c = std::cos(yaw), s = std::sin(yaw), sum = level;
+            for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2) {
+                    float lx = sp.hw * float(sx), lz = sp.hd * float(sz);
+                    sum += height(x + c * lx + s * lz, z - s * lx + c * lz);
+                }
+            level = sum / 5.0f;
+            g_pads.push_back({x, z, corner + 1.8f, corner + 5.0f, level});
 
-            // paredes (4 lados; a frente tem um vao livre no meio)
-            const float t = kHouseWallT, dw = kHouseDoorHalfW;
-            const float y0 = H - 1.0f, y1 = H + kHouseWall[variant] + 4.0f;
-            struct Seg { float cx, cz, hx, hz; };
-            const Seg segs[5] = {
-                {0.0f, -hd + t * 0.5f, hw, t * 0.5f},                               // fundo
-                {-hw + t * 0.5f, 0.0f, t * 0.5f, hd},                               // esquerda
-                {hw - t * 0.5f, 0.0f, t * 0.5f, hd},                                // direita
-                {-(hw + dw) * 0.5f, hd - t * 0.5f, (hw - dw) * 0.5f, t * 0.5f},     // frente, lado esquerdo do vao
-                {(hw + dw) * 0.5f, hd - t * 0.5f, (hw - dw) * 0.5f, t * 0.5f}};     // frente, lado direito do vao
-            for (const Seg& sg : segs)
-                boxes_.push_back({x + c * sg.cx + s * sg.cz, z - s * sg.cx + c * sg.cz, sg.hx, sg.hz, yaw, y0, y1});
-            for (const models::LocalPoint& lp : models::houseLootSpots(variant))
-                lootSpots_.push_back({Vec3(x + c * lp.x + s * lp.z, H + 0.05f, z - s * lp.x + c * lp.z), int(props_.size()) - 1});
-
+            houses_.push_back({x, z, level, yaw, variant});
+            props_.push_back({kHouse, variant, Vec3(x, level, z), yaw, 1.0f, Vec3(1, 1, 1)});
+            auto wall = [&](float lcx, float lcz, float hx, float hz, float yLo = -0.5f, float yHi = -1e9f) {
+                float top = (variant == 3) ? 3.40f : sp.wallH + 2.0f;  // casa em L: paredes terminam logo abaixo do telhado andavel
+                boxes_.push_back({x + c * lcx + s * lcz, z - s * lcx + c * lcz, hx, hz, yaw, level + yLo, level + (yHi > -1e8f ? yHi : top)});
+            };
+            const float T = kWallT, dw = sp.doorW * 0.5f;
+            if (variant == 3) {
+                for (const lhouse::Box& bx : lhouse::geom().coll)
+                    wall((bx.x0 + bx.x1) * 0.5f, (bx.z0 + bx.z1) * 0.5f, (bx.x1 - bx.x0) * 0.5f, (bx.z1 - bx.z0) * 0.5f);
+                for (const lhouse::Box& bx : lhouse::parapet())   // mureta do telhado
+                    wall((bx.x0 + bx.x1) * 0.5f, (bx.z0 + bx.z1) * 0.5f, (bx.x1 - bx.x0) * 0.5f, (bx.z1 - bx.z0) * 0.5f, bx.y0, bx.y1);
+                for (const lhouse::Box& bx : lhouse::roomWalls())  // quartinho do telhado
+                    wall((bx.x0 + bx.x1) * 0.5f, (bx.z0 + bx.z1) * 0.5f, (bx.x1 - bx.x0) * 0.5f, (bx.z1 - bx.z0) * 0.5f, lhouse::kRoofTop + bx.y0, lhouse::kRoofTop + bx.y1);
+            } else {
+                wall(0.0f, -sp.hd + T * 0.5f, sp.hw, T * 0.5f);                                     // fundo
+                wall(-sp.hw + T * 0.5f, 0.0f, T * 0.5f, sp.hd);                                     // esquerda
+                wall(sp.hw - T * 0.5f, 0.0f, T * 0.5f, sp.hd);                                      // direita
+                wall(-(sp.hw + dw) * 0.5f, sp.hd - T * 0.5f, (sp.hw - dw) * 0.5f, T * 0.5f);        // frente, esquerda da porta
+                wall((sp.hw + dw) * 0.5f, sp.hd - T * 0.5f, (sp.hw - dw) * 0.5f, T * 0.5f);         // frente, direita da porta
+            }
+            for (int li = 0; li < kLootPerHouse; ++li) {                                        // caixas/prateleiras de loot
+                float lx, lz;
+                houseLootLocal(variant, li, lx, lz);
+                float wx = x + c * lx + s * lz, wz = z - s * lx + c * lz;
+                boxes_.push_back({wx, wz, 0.38f, 0.38f, yaw, level, level + 0.95f});
+                loot_.push_back({Vec3(wx, level + kFloorTop + 1.0f, wz), int(houses_.size()) - 1});
+            }
             addOcc(x, z, footprint);
-            addCaster(x, z, std::max(hw, hd) + 2.6f, 0.45f);
+            addCaster(x, z, corner + 3.0f, 0.45f);
             ++placed;
         }
     }
+}
 
-    // ---- Arvores (floresta) ----
-    int trees = 0;
-    const int treeTarget = int(420.0f * kS * kS * 0.95f);
-    for (int attempt = 0; attempt < treeTarget * 48 && trees < treeTarget; ++attempt) {
-        float x = rng.range(-260.0f * kS, 260.0f * kS), z = rng.range(-260.0f * kS, 260.0f * kS);
-        float h = height(x, z);
-        if (h < 2.0f || h > 12.0f) continue;
-        if (slope(x, z) > 0.5f) continue;
-        float f = fbm(x * 0.018f + 50.0f, z * 0.018f + 80.0f, 3, 51);
-        if (rng.uniform() > smoothstepf(0.45f, 0.62f, f) * 0.95f + 0.02f) continue;
-        float sc = rng.range(0.85f, 1.35f);
-        if (!isFree(x, z, 1.7f * sc)) continue;
-        int variant = rng.uniform() < 0.07f ? 3 : rng.rangeInt(0, 2);
-        float t = rng.range(0.92f, 1.08f);
-        addProp(kTree, variant, x, z, -0.1f, rng.range(0.0f, 2.0f * kPi), sc, Vec3(t, t, t));
-        circles_.push_back({x, z, 0.55f * sc, h - 1.0f, h + 12.0f});
-        canopies_.push_back({x, h + 5.6f * sc, z, 3.1f * sc});
-        addOcc(x, z, 1.7f * sc);
-        addCaster(x, z, 3.0f * sc, 0.32f);
-        ++trees;
+void World::placeSpawn() {
+    // nasce na area de demonstracao, de frente para o lago
+    float lakeX = WaterBodies::get().lakes()[0].x, lakeZ = WaterBodies::get().lakes()[0].z;
+    spawn_ = Vec3(demoCenter_.x + 6.0f, groundHeight(demoCenter_.x + 6.0f, demoCenter_.z), demoCenter_.z);
+    for (int k = 0; k < 60; ++k) {
+        float a = float(k) * 0.9f, d = 3.0f + float(k % 6) * 1.6f;
+        float x = demoCenter_.x + 6.0f + std::cos(a) * d, z = demoCenter_.z + std::sin(a) * d;
+        float h = groundHeight(x, z);
+        if (h > 1.8f && isFree(x, z, 0.9f) && waterDistance(x, z, h) > 6.0f) { spawn_ = Vec3(x, h, z); break; }
     }
+    spawnYaw_ = std::atan2(lakeX - spawn_.x, lakeZ - spawn_.z);
+}
 
-    // ---- Palmeiras na praia ----
-    int palms = 0;
-    const int palmTarget = int(90.0f * kS * 1.3f);
-    for (int attempt = 0; attempt < palmTarget * 90 && palms < palmTarget; ++attempt) {
-        float x = rng.range(-290.0f * kS, 290.0f * kS), z = rng.range(-290.0f * kS, 290.0f * kS);
-        float h = height(x, z);
-        if (h < 0.55f || h > 1.7f) continue;
-        if (slope(x, z) > 0.25f) continue;
-        if (!isFree(x, z, 4.0f)) continue;
-        float sc = rng.range(0.85f, 1.2f);
-        addProp(kPalm, rng.rangeInt(0, 1), x, z, -0.1f, rng.range(0.0f, 2.0f * kPi), sc, Vec3(1, 1, 1));
-        circles_.push_back({x, z, 0.4f * sc, h - 1.0f, h + 9.0f});
-        addOcc(x, z, 2.5f);
-        addCaster(x, z, 2.0f * sc, 0.2f);
-        ++palms;
-    }
+// ------------------------------------------------------------------ geracao
+void World::generate(uint32_t seed, const VegetationConfig& cfg) {
+    props_.clear(); circles_.clear(); boxes_.clear(); paths_.clear();
+    villages_.clear(); houses_.clear(); loot_.clear(); occ_.clear(); casters_.clear();
+    g_pads.clear();
+    cfg_ = cfg;
+    occGrid_.assign(kOccN * kOccN, {});
+    casterGrid_.clear();
 
-    // ---- Pedras (colisao ajustada ao formato real de cada modelo) ----
-    static const float rockRadius[4] = {1.0f, 1.3f, 0.8f, 1.7f};
-    int rocks = 0;
-    const int rockTarget = int(180.0f * kS * kS * 0.9f);
-    for (int attempt = 0; attempt < rockTarget * 50 && rocks < rockTarget; ++attempt) {
-        float x = rng.range(-290.0f * kS, 290.0f * kS), z = rng.range(-290.0f * kS, 290.0f * kS);
-        float h = height(x, z);
-        if (h < -0.2f || h > 16.0f) continue;
-        float sl = slope(x, z);
-        float chance = sl > 0.3f ? 0.8f : (h < 1.3f ? 0.05f : 0.03f);
-        if (rng.uniform() > chance) continue;
-        float sc = sl > 0.3f ? rng.range(1.2f, 2.4f) : rng.range(0.7f, 1.5f);
-        int variant = rng.rangeInt(0, 3);
-        float rr = rockRadius[variant] * sc;
-        if (!isFree(x, z, rr)) continue;
-        float yaw = rng.range(0.0f, 2.0f * kPi);
-        float tone = rng.range(0.92f, 1.08f);
-        addProp(kRock, variant, x, z, -0.12f * sc, yaw, sc, Vec3(tone, tone, tone));
-        {
-            const float cy = std::cos(yaw), sy = std::sin(yaw), baseY = h - 0.12f * sc;
-            for (const models::LocalCircle& lc : models::rockColliders(variant)) {
-                float ox = lc.x * sc, oz = lc.z * sc;  // modelo -> mundo: escala, depois rotacao em Y
-                circles_.push_back({x + cy * ox + sy * oz, z - sy * ox + cy * oz, lc.r * sc, h - 1.0f, baseY + lc.top * sc});
-            }
-        }
-        addOcc(x, z, rr);
-        addCaster(x, z, rr * 1.5f, 0.3f);
-        ++rocks;
-        int extra = rng.rangeInt(0, 2);
-        for (int k = 0; k < extra; ++k) {
-            float a = rng.range(0.0f, 2.0f * kPi), d = rr * rng.range(1.2f, 1.8f);
-            float ex = x + std::cos(a) * d, ez = z + std::sin(a) * d;
-            if (height(ex, ez) < -0.2f) continue;
-            float esc = sc * rng.range(0.25f, 0.45f);
-            if (!isFree(ex, ez, rockRadius[0] * esc)) continue;
-            addProp(kRock, rng.rangeInt(0, 3), ex, ez, -0.1f * esc, rng.range(0.0f, 6.28f), esc, Vec3(tone, tone, tone));
-            addOcc(ex, ez, rockRadius[0] * esc);
-        }
-    }
-
-    // ---- Troncos caidos (so em floresta, terreno quase plano) ----
-    int logs = 0;
-    const int logTarget = int(40.0f * kS * kS);
-    for (int attempt = 0; attempt < logTarget * 80 && logs < logTarget; ++attempt) {
-        float x = rng.range(-250.0f * kS, 250.0f * kS), z = rng.range(-250.0f * kS, 250.0f * kS);
-        float h = height(x, z);
-        if (h < 2.2f || h > 11.0f || slope(x, z) > 0.18f) continue;
-        float f = fbm(x * 0.018f + 50.0f, z * 0.018f + 80.0f, 3, 51);
-        if (f < 0.5f) continue;
-        float sc = rng.range(0.9f, 1.3f);
-        if (!isFree(x, z, 2.1f * sc)) continue;
-        int variant = rng.rangeInt(0, 1);
-        float yaw = rng.range(0.0f, 2.0f * kPi);
-        addProp(kLog, variant, x, z, 0.0f, yaw, sc, Vec3(1, 1, 1));
-        {
-            const float cy = std::cos(yaw), sy = std::sin(yaw);
-            for (const models::LocalCircle& lc : models::logColliders(variant)) {
-                float ox = lc.x * sc, oz = lc.z * sc;
-                circles_.push_back({x + cy * ox + sy * oz, z - sy * ox + cy * oz, lc.r * sc, h - 1.0f, h + lc.top * sc});
-            }
-        }
-        addOcc(x, z, 2.1f * sc);
-        addCaster(x, z, 2.2f * sc, 0.15f);
-        ++logs;
-    }
-
-    // ---- Arbustos, samambaias e cogumelos junto das arvores ----
-    size_t treeCount = props_.size();
-    for (size_t i = 0; i < treeCount; ++i) {
-        if (props_[i].category != kTree) continue;
-        if (rng.uniform() < 0.45f) {
-            float a = rng.range(0.0f, 2.0f * kPi), d = rng.range(2.4f, 3.8f);
-            float x = props_[i].pos.x + std::cos(a) * d, z = props_[i].pos.z + std::sin(a) * d;
-            if (height(x, z) >= 1.6f && isFree(x, z, 0.8f)) {
-                float sc = rng.range(0.8f, 1.3f);
-                addProp(kBush, rng.uniform() < 0.25f ? 1 : 0, x, z, -0.05f, rng.range(0.0f, 6.28f), sc, Vec3(1, 1, 1));
-                addOcc(x, z, 0.8f);
-            }
-        }
-        if (rng.uniform() < 0.55f) {
-            int n = rng.rangeInt(1, 2);
-            for (int k = 0; k < n; ++k) {
-                float a = rng.range(0.0f, 2.0f * kPi), d = rng.range(1.6f, 3.6f);
-                float x = props_[i].pos.x + std::cos(a) * d, z = props_[i].pos.z + std::sin(a) * d;
-                if (height(x, z) < 1.6f || !isFree(x, z, 0.5f)) continue;
-                addProp(kFern, rng.uniform() < 0.5f ? 1 : 0, x, z, -0.03f, rng.range(0.0f, 6.28f), rng.range(0.8f, 1.35f), Vec3(1, 1, 1));
-            }
-        }
-        if (rng.uniform() < 0.20f) {
-            float a = rng.range(0.0f, 2.0f * kPi), d = rng.range(1.0f, 2.2f);
-            float x = props_[i].pos.x + std::cos(a) * d, z = props_[i].pos.z + std::sin(a) * d;
-            if (height(x, z) >= 1.6f && isFree(x, z, 0.3f))
-                addProp(kMushroom, rng.uniform() < 0.5f ? 1 : 0, x, z, -0.02f, rng.range(0.0f, 6.28f), rng.range(0.9f, 1.5f), Vec3(1, 1, 1));
-        }
-    }
+    // centro da vitrine: margem leste do primeiro lago (onde o chao ja e firme)
     {
-        int bushes = 0;
-        const int bushTarget = int(120.0f * kS * kS);
-        for (int attempt = 0; attempt < bushTarget * 25 && bushes < bushTarget; ++attempt) {
-            float x = rng.range(-250.0f * kS, 250.0f * kS), z = rng.range(-250.0f * kS, 250.0f * kS);
-            float h = height(x, z);
-            if (h < 1.8f || h > 10.0f || slope(x, z) > 0.45f || !isFree(x, z, 0.9f)) continue;
-            addProp(kBush, rng.uniform() < 0.3f ? 1 : 0, x, z, -0.05f, rng.range(0.0f, 6.28f), rng.range(0.8f, 1.4f), Vec3(1, 1, 1));
-            addOcc(x, z, 0.9f);
-            ++bushes;
-        }
+        const LakeDef& l = WaterBodies::get().lakes()[0];
+        float x = l.x + l.radius * 0.8f;
+        while (x < l.x + l.radius * 2.5f && WaterBodies::get().freshDistance(x, l.z) < 16.0f) x += 1.0f;
+        demoCenter_ = Vec3(x + 6.0f, 0.0f, l.z);
     }
 
+    placeVillagesAndHouses(seed);  // plataformas ficam prontas antes da grade
+    buildHeightGrid();
+    demoCenter_.y = terrainHeight(demoCenter_.x, demoCenter_.z);
+    for (Placement& p : props_)  // casas ja tem y = nivel da plataforma
+        (void)p;
+
+    placeSpawn();
+    placeDemoArea(*this, demoCenter_, WaterBodies::get().lakes()[0].x, WaterBodies::get().lakes()[0].z, seed);
+    scatterVegetation(*this, seed);
     buildCasterGrid();  // a partir daqui a cor do chao ja considera sombras de objetos
-
-    // ---- Flores em manchas ----
-    for (int patch = 0, made = 0; patch < 600 * int(kS * kS) && made < int(50.0f * kS * kS); ++patch) {
-        float cx = rng.range(-240.0f * kS, 240.0f * kS), cz = rng.range(-240.0f * kS, 240.0f * kS);
-        float h = height(cx, cz);
-        if (h < 1.8f || h > 10.0f || slope(cx, cz) > 0.3f || !isFree(cx, cz, 1.0f)) continue;
-        int mainVar = rng.rangeInt(0, 2), count = rng.rangeInt(12, 28);
-        for (int k = 0; k < count; ++k) {
-            float fx = cx + rng.range(-4.0f, 4.0f), fz = cz + rng.range(-4.0f, 4.0f);
-            if ((fx - cx) * (fx - cx) + (fz - cz) * (fz - cz) > 16.0f) continue;
-            if (height(fx, fz) < 1.5f || !isFree(fx, fz, 0.1f)) continue;
-            int var = rng.uniform() < 0.2f ? rng.rangeInt(0, 2) : mainVar;
-            addProp(kFlower, var, fx, fz, 0.0f, rng.range(0.0f, 6.28f), rng.range(0.9f, 1.4f), Vec3(1, 1, 1));
-        }
-        ++made;
-    }
-
-    // ---- Grama ----
-    int grass = 0;
-    const int grassCap = int(15000.0f * kS * kS * 1.3f);
-    for (float gx = -260.0f * kS; gx < 260.0f * kS && grass < grassCap; gx += 1.8f) {
-        for (float gz = -260.0f * kS; gz < 260.0f * kS && grass < grassCap; gz += 1.8f) {
-            float x = gx + rng.range(-0.8f, 0.8f), z = gz + rng.range(-0.8f, 0.8f);
-            float h = height(x, z);
-            if (h < 0.9f) continue;
-            float sl = slope(x, z);
-            if (sl > 0.65f) continue;
-            float dens = lerpf(0.12f, 0.6f, smoothstepf(0.3f, 0.7f, fbm(x * 0.03f + 5.0f, z * 0.03f - 8.0f, 2, 61)));
-            dens *= smoothstepf(0.9f, 1.9f, h);
-            if (rng.uniform() > dens) continue;
-            if (!isFree(x, z, 0.0f)) continue;
-            Vec3 tint = terrainColor(x, z, h, sl) * rng.range(1.0f, 1.18f);
-            tint = Vec3(clampf(tint.x, 0, 1.2f), clampf(tint.y * 1.05f, 0, 1.2f), clampf(tint.z * 0.92f, 0, 1.2f));
-            addProp(kGrass, rng.uniform() < 0.3f ? 1 : 0, x, z, -0.02f, rng.range(0.0f, 6.28f), rng.range(0.8f, 1.4f), tint);
-            ++grass;
-        }
-    }
-
-    // ---- Ponto de partida do jogador: perto da primeira vila ----
-    const Village v0 = villages_[0];
-    spawn_ = Vec3(v0.x, height(v0.x, v0.z), v0.z);
-    for (int k = 0; k < 24; ++k) {
-        float a = float(k) * 0.7f, d = 5.0f + float(k % 4) * 1.5f;
-        float x = v0.x + std::cos(a) * d, z = v0.z + std::sin(a) * d;
-        float h = height(x, z);
-        if (h > 1.0f && isFree(x, z, 0.7f)) { spawn_ = Vec3(x, h, z); break; }
-    }
 }
 
 }  // namespace br

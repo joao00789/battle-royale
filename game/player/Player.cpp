@@ -11,11 +11,16 @@ void Player::reset(const Vec3& p) {
     grounded_ = true;
 }
 
-bool Player::canStand(const World&, float nx, float nz, float stepLen) const {
-    float h = World::height(nx, nz);
-    if (h < -0.9f) return false;  // agua funda: o mar fecha a ilha
+bool Player::canStand(const World& w, float nx, float nz, float stepLen) const {
+    float h = w.groundHeight(nx, nz, pos.y);
+    float level = 0.0f;
+    if (w.waterDistance(nx, nz, h, &level) < 0.0f && level - h > 1.1f) return false;  // agua funda (mar, lago, rio): nao entra
     float rise = h - pos.y;
-    if (grounded_) return rise <= 0.9f * stepLen + 0.03f;  // inclinacao maxima ~42 graus
+    if (grounded_) {
+        if (rise <= 0.9f * stepLen + 0.03f) return true;  // inclinacao maxima ~42 graus
+        // soleira da casa: o piso interno pode ficar ate ~0,55 m acima do terreno ao redor (degrau)
+        return rise <= 0.55f && h > w.terrainHeight(nx, nz) + 0.01f;
+    }
     return rise <= 0.3f;
 }
 
@@ -66,24 +71,10 @@ void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool 
         dir.y = 0.0f;
     }
     const bool moving = mag > 0.05f;
-    if (flying) {  // voo livre (debug)
-        if (moving) {
-            yaw += wrapAngle(std::atan2(dir.x, dir.z) - yaw) * (1.0f - std::exp(-14.0f * dt));
-            float sp = (run ? 30.0f : 18.0f) * speedMul * mag;
-            pos.x += dir.x * sp * dt;
-            pos.z += dir.z * sp * dt;
-        }
-        pos.x = clampf(pos.x, -635.0f, 635.0f);
-        pos.z = clampf(pos.z, -635.0f, 635.0f);
-        pos.y = clampf(pos.y + flyVert * 12.0f * speedMul * dt, std::max(World::height(pos.x, pos.z), 0.0f), 450.0f);
-        velY_ = 0.0f;
-        grounded_ = false;
-        return;
-    }
     if (moving) {
         float target = std::atan2(dir.x, dir.z);
         yaw += wrapAngle(target - yaw) * (1.0f - std::exp(-14.0f * dt));
-        float speed = (run ? 8.2f : 4.8f) * mag * speedMul;
+        float speed = (run ? 8.2f : 4.8f) * mag;
         Vec3 step = dir * (speed * dt);
         float stepLen = std::sqrt(step.x * step.x + step.z * step.z);
         if (canStand(world, pos.x + step.x, pos.z + step.z, stepLen)) {
@@ -93,15 +84,15 @@ void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool 
         } else if (canStand(world, pos.x, pos.z + step.z, std::fabs(step.z))) {
             pos.z += step.z;
         }
+        resolveCollisions(world);
     }
-    resolveCollisions(world);  // todo frame (mesmo parado): nunca fica preso/dentro de pedra ou parede
 
     const bool wasGrounded = grounded_;
     bool jumped = false;
     if (jump && grounded_) { velY_ = 7.6f; jumped = true; }
     velY_ -= 22.0f * dt;
     pos.y += velY_ * dt;
-    float gh = World::height(pos.x, pos.z);
+    float gh = world.groundHeight(pos.x, pos.z, pos.y);
     if (pos.y <= gh) { pos.y = gh; velY_ = 0.0f; grounded_ = true; }
     else if (wasGrounded && !jumped && pos.y - gh < 0.5f) { pos.y = gh; velY_ = 0.0f; grounded_ = true; }
     else grounded_ = false;

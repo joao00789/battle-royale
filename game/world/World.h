@@ -2,19 +2,22 @@
 #include <cstdint>
 #include <vector>
 #include "math/Math.h"
+#include "vegetation/VegetationConfig.h"
+#include "world/HouseSpec.h"
+#include "world/TerrainFunction.h"
 
 namespace br {
 
-enum Category { kTree = 0, kPalm, kRock, kBush, kHouse, kGrass, kFlower, kFern, kMushroom, kLog, kCategoryCount };
-inline constexpr int kVariantCount[kCategoryCount] = {4, 2, 4, 2, 3, 2, 3, 2, 2, 2};
-
-// Dimensoes das casas (usadas pelo modelo e pela colisao). Casas ocas, SEM porta: o vao da entrada fica na frente (+z local).
-inline constexpr float kHouseHalfW[3] = {3.0f, 3.6f, 2.5f};
-inline constexpr float kHouseHalfD[3] = {2.6f, 3.0f, 2.4f};
-inline constexpr float kHouseWall[3] = {2.6f, 3.0f, 2.4f};
-inline constexpr float kHouseWallT = 0.28f;      // espessura das paredes
-inline constexpr float kHouseDoorHalfW = 0.70f;  // metade da largura do vao da entrada
-inline constexpr float kHouseFloorY = 0.3f;      // altura do piso no modelo (origem do modelo = base da fundacao)
+enum Category {
+    kTree = 0, kPalm, kRock, kBush, kHouse, kGrass, kFlower, kFern, kMushroom, kLog, kTallGrass, kGroundCover,
+    kTropical, kReed, kCategoryCount
+};
+inline constexpr int kMaxVariants = 8;
+// arvores: 0 grande redonda, 1 alta estreita, 2 copa larga, 3 pequena, 4 tronco torto, 5 densa, 6 cerejeira
+// rochas: 0 media com musgo, 1 baixa larga, 2 alta, 3 grupo, 4 pequena, 5 grande, 6 meio enterrada, 7 de margem
+// toras: 0 inteira, 1 quebrada, 2 com musgo, 3 meio enterrada | grama: 0 baixa, 1 densa, 2 com florzinhas
+// cobertura do chao: 0 folhas caidas, 1 galhos, 2 trevos, 3 pedrinhas com plantas | juncos: 0 junco, 1 vitoria-regia
+inline constexpr int kVariantCount[kCategoryCount] = {7, 2, 8, 3, 4, 3, 3, 2, 3, 4, 2, 4, 2, 2};
 
 struct Placement {
     int category;
@@ -23,65 +26,92 @@ struct Placement {
     float yaw;
     float scale;
     Vec3 tint;
+    Vec3 up = Vec3(0, 1, 0);  // eixo vertical do objeto (normal do terreno suavizada, quando apropriado)
+    float squash = 1.0f;      // escala extra em Y
 };
 
 struct CircleCollider { float x, z, r, y0, y1; };
 struct BoxCollider { float x, z, hx, hz, yaw, y0, y1; };
 struct PathSegment { float x0, z0, x1, z1; };
 struct Village { float x, z; };
-struct Canopy { float x, y, z, r; };  // esfera aproximada da copa de uma arvore (so usada p/ a camera nao entrar nela)
-// Ponto de loot dentro de uma casa (armas/equipamentos): posicao no mundo. A coleta ainda nao esta implementada.
+struct HouseInfo { float x, z, y, yaw; int variant; };  // y = terreno aplainado sob a casa
 struct LootSpot { Vec3 pos; int house; };
+struct Pad { float x, z, inner, outer, level; };
 
-// Mundo: ilha gerada proceduralmente (terreno, vilas, vegetacao, pedras, casas)
+// Mundo: ilha gerada proceduralmente (terreno, lagos e rios, vilas, vegetacao, pedras, casas).
+// A grade de alturas (celulas de 2 m) e a fonte unica de verdade: o terreno desenhado, a agua,
+// os objetos e o jogador usam os mesmos valores, entao nada flutua nem fica enterrado.
 class World {
 public:
-    static constexpr float kSize = 1280.0f;             // lado do mapa em metros (centrado em 0,0); antes 640
-    static constexpr float kScale = kSize / 640.0f;     // fator de escala em relacao ao mapa original
+    static constexpr float kSize = kWorldSize;
+    static constexpr int kGridCells = 640;                       // celulas por lado
+    static constexpr int kGridN = kGridCells + 1;                // vertices por lado
+    static constexpr float kCell = kSize / float(kGridCells);    // 2 m
 
-    static float height(float x, float z);       // altura final (terreno base + plataformas planas sob as casas)
-    static float baseHeight(float x, float z);   // so o terreno procedural
-    static float slope(float x, float z);
+    // Altura exata (funcao). Usada para montar a grade; para consultas em tempo real use terrainHeight/groundHeight.
+    static float height(float x, float z);
 
-    void generate(uint32_t seed);
+    void generate(uint32_t seed, const VegetationConfig& cfg = VegetationConfig());
+
+    // ---- consultas rapidas (grade) ----
+    float terrainHeight(float x, float z) const;   // mesma triangulacao da malha do terreno
+    float groundHeight(float x, float z, float y = -1e9f) const;  // y = altura dos pes: so assim o telhado das casas em L conta como chao    // terreno ou piso de casa
+    Vec3 normalAt(float x, float z) const;
+    float slopeAt(float x, float z) const;
+    const std::vector<float>& heightGrid() const { return grid_; }
 
     // Cor do chao (areia, grama, rocha, trilha, sombra de objetos)
     Vec3 terrainColor(float x, float z, float h, float slope) const;
+    // distancia ate a agua (m): negativa dentro. Considera mar (y=0), lagos e rios. level = nivel da agua.
+    float waterDistance(float x, float z, float h, float* level = nullptr) const;
+    float pathFactor(float x, float z) const;
 
     const std::vector<Placement>& props() const { return props_; }
     const std::vector<CircleCollider>& circles() const { return circles_; }
     const std::vector<BoxCollider>& boxes() const { return boxes_; }
     const std::vector<Village>& villages() const { return villages_; }
-    const std::vector<LootSpot>& lootSpots() const { return lootSpots_; }
-
-    // Puxa a camera para perto do alvo se uma parede estiver no caminho (para nao ficar "do lado de fora" da casa).
-    void clipCamera(const Vec3& target, Vec3& camPos) const;
+    const std::vector<HouseInfo>& houses() const { return houses_; }
+    const std::vector<LootSpot>& lootSpots() const { return loot_; }
     Vec3 spawn() const { return spawn_; }
+    float spawnYaw() const { return spawnYaw_; }   // direcao inicial da camera/jogador
+    Vec3 demoCenter() const { return demoCenter_; }
+
+    // ---- API de construcao (usada pelos modulos de distribuicao em vegetation/) ----
+    bool isFree(float x, float z, float r) const;
+    void addOcc(float x, float z, float r);
+    void addCaster(float x, float z, float r, float strength);
+    void addProp(const Placement& p);
+    void addCircle(const CircleCollider& c) { circles_.push_back(c); }
+    void addBox(const BoxCollider& b) { boxes_.push_back(b); }
+    bool isBuildable(float x, float z, float radius) const;
+    const VegetationConfig& config() const { return cfg_; }
+    float forestAmount(float x, float z) const;
 
 private:
     struct Occ { float x, z, r; };
     struct Caster { float x, z, r, strength; };
 
-    float pathFactor(float x, float z) const;
+    void buildHeightGrid();
     float shadowAt(float x, float z) const;
-    bool isFree(float x, float z, float r) const;
-    void addOcc(float x, float z, float r);
-    void addCaster(float x, float z, float r, float strength);
     void buildCasterGrid();
-    void addProp(int cat, int var, float x, float z, float yOffset, float yaw, float scale, const Vec3& tint);
+    void placeVillagesAndHouses(uint32_t seed);
+    void placeSpawn();
 
+    std::vector<float> grid_;
     std::vector<Placement> props_;
     std::vector<CircleCollider> circles_;
     std::vector<BoxCollider> boxes_;
     std::vector<PathSegment> paths_;
     std::vector<Village> villages_;
-    std::vector<LootSpot> lootSpots_;
-    std::vector<Canopy> canopies_;
+    std::vector<HouseInfo> houses_;
+    std::vector<LootSpot> loot_;
     std::vector<Occ> occ_;
     std::vector<Caster> casters_;
     std::vector<std::vector<int>> occGrid_;
     std::vector<std::vector<int>> casterGrid_;
-    Vec3 spawn_;
+    VegetationConfig cfg_;
+    Vec3 spawn_, demoCenter_;
+    float spawnYaw_ = 0.0f;
 };
 
 }  // namespace br

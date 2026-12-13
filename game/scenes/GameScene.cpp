@@ -1,26 +1,18 @@
 #include "scenes/GameScene.h"
 #include <cmath>
 #include "core/Log.h"
-#include "world/MapEdit.h"
 
 namespace br {
 
 bool GameScene::init() {
     if (!worldReady_) {
-        mapedit::init();  // grade base do editor de mapa
-        if (!dataDir_.empty() && mapedit::loadFile(dataDir_ + "/mapa-alteracoes.txt"))
-            LOGI("Mapa: %d alteracoes carregadas de %s", mapedit::count(), dataDir_.c_str());
         world_.generate(20261212u);
         player_.reset(world_.spawn());
-        if (!world_.villages().empty()) {
-            // camera inicial olhando na direcao do centro da vila
-            const Village& v = world_.villages()[0];
-            camera_.setYaw(std::atan2(player_.pos.x - v.x, player_.pos.z - v.z));
-        }
+        camera_.setYaw(world_.spawnYaw());  // comeca na area de demonstracao (lago + vegetacao + vila)
         worldReady_ = true;
         LOGI("Mundo gerado: %zu objetos, %zu vilas", world_.props().size(), world_.villages().size());
     }
-    if (!renderer_.init(world_)) return false;
+    if (!renderer_.init(world_, Quality::Medium)) return false;
     if (!ui_.init()) return false;
     buildMinimap();
     return true;
@@ -35,16 +27,10 @@ void GameScene::resize(int width, int height, float dp) {
     width_ = width; height_ = height; dp_ = dp;
     renderer_.resize(width, height);
     controls_.setScreen(width, height, dp);
-    debug_.setScreen(width, height, dp);
 }
 
-void GameScene::onTouchDown(int id, float x, float y) { if (!debug_.onDown(id, x, y)) controls_.onDown(id, x, y); }
-void GameScene::onTouchMove(int id, float x, float y) { if (!debug_.onMove(id, x, y)) controls_.onMove(id, x, y); }
-void GameScene::onTouchUp(int id) { if (!debug_.onUp(id)) controls_.onUp(id); }
-void GameScene::cancelTouches() { debug_.cancelAll(); controls_.cancelAll(); }
-
 void GameScene::buildMinimap() {
-    const int N = 224;
+    const int N = 160;
     minimapSize_ = N;
     minimap_.assign(size_t(N) * N * 4, 255);
     const float half = World::kSize * 0.5f;
@@ -52,10 +38,10 @@ void GameScene::buildMinimap() {
         for (int i = 0; i < N; ++i) {
             float x = -half + (float(i) + 0.5f) / float(N) * World::kSize;
             float z = -half + (float(j) + 0.5f) / float(N) * World::kSize;
-            float h = World::height(x, z);
+            float h = world_.terrainHeight(x, z);
             Vec3 c;
             if (h < 0.0f) c = lerp(Vec3(0.40f, 0.82f, 0.80f), Vec3(0.08f, 0.36f, 0.62f), smoothstepf(0.0f, 6.0f, -h));
-            else c = world_.terrainColor(x, z, h, World::slope(x, z));
+            else c = world_.terrainColor(x, z, h, world_.slopeAt(x, z));
             uint8_t* px = &minimap_[(size_t(j) * N + i) * 4];
             px[0] = uint8_t(clampf(c.x, 0, 1) * 255.0f);
             px[1] = uint8_t(clampf(c.y, 0, 1) * 255.0f);
@@ -79,47 +65,8 @@ void GameScene::buildMinimap() {
 void GameScene::update(float dt) {
     time_ += dt;
     TouchState in = controls_.consume();
-    camera_.update(dt, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f, &world_);
-    player_.flying = debug_.flying();
-    player_.speedMul = debug_.speedMul();
-    player_.flyVert = std::max(-1.0f, std::min(1.0f, debug_.flyVert() + (player_.flying && in.jump ? 1.0f : 0.0f)));
+    camera_.update(dt, world_, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
     player_.update(dt, in.moveX, in.moveY, camera_.yaw(), in.jump, in.run, world_);
-
-    // ---- painel debug (editor de mapa) ----
-    debug_.update(dt);
-    if (debug_.yawDir() != 0.0f) camera_.setYaw(camera_.yaw() + debug_.yawDir() * 1.6f * dt);
-    if (debug_.zoomDir() != 0.0f) camera_.zoomBy(std::exp(debug_.zoomDir() * 1.2f * dt));
-    debug_.setCamera(camera_.params());
-
-    mapedit::Rect r;
-    if (debug_.takeDirty(r)) renderer_.rebuildTerrain(world_, r.x0, r.z0, r.x1, r.z1);
-    bool refresh = debug_.takeStrokeEnded();
-    switch (debug_.takeAction()) {
-        case DebugPanel::Action::Undo: {
-            mapedit::Rect u;
-            if (mapedit::undo(u)) { renderer_.rebuildTerrain(world_, u.x0, u.z0, u.x1, u.z1); refresh = true; debug_.setMessage("DESFEITO"); }
-            else debug_.setMessage("NADA PARA DESFAZER");
-            break;
-        }
-        case DebugPanel::Action::Clear: {
-            mapedit::Rect u;
-            mapedit::clearAll(u);
-            if (u.valid()) renderer_.rebuildTerrain(world_, u.x0, u.z0, u.x1, u.z1);
-            refresh = true;
-            debug_.setMessage("MAPA ORIGINAL RESTAURADO");
-            break;
-        }
-        case DebugPanel::Action::Save: {
-            std::string path = dataDir_ + "/mapa-alteracoes.txt";
-            debug_.setMessage(!dataDir_.empty() && mapedit::saveFile(path) ? "SALVO: " + path : "ERRO AO SALVAR O ARQUIVO");
-            break;
-        }
-        case DebugPanel::Action::Share:
-            if (shareText) { shareText(mapedit::toText()); debug_.setMessage("ABRINDO COMPARTILHAR..."); }
-            break;
-        default: break;
-    }
-    if (refresh) { renderer_.rebuildWater(); buildMinimap(); }
 }
 
 void GameScene::render() {
@@ -138,7 +85,6 @@ void GameScene::render() {
     ui_.disc(mx, my, 5.0f * dp_, Color{1, 1, 1, 1});
     ui_.disc(mx, my, 5.0f * dp_, Color{0.9f, 0.2f, 0.15f, 1}, 0.45f);
     ui_.disc(mx + std::sin(player_.yaw) * 9.0f * dp_, my + std::cos(player_.yaw) * 9.0f * dp_, 2.6f * dp_, Color{1, 0.9f, 0.2f, 1});
-    debug_.draw(ui_);
     ui_.end();
 }
 

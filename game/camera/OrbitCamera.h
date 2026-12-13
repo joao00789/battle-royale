@@ -1,19 +1,17 @@
 #pragma once
 #include "camera/Camera.h"
-#include "world/World.h"
 #include "math/Math.h"
+#include "world/World.h"
 
 namespace br {
 
 // Camera em terceira pessoa que orbita ao redor do jogador.
 class OrbitCamera {
 public:
-    void update(float dt, const Vec3& playerPos, float deltaYaw, float deltaPitch, const World* world = nullptr);
+    void update(float dt, const World& world, const Vec3& playerPos, float deltaYaw, float deltaPitch);
     CameraParams params() const;
     float yaw() const { return yaw_; }
     void setYaw(float y) { yaw_ = y; }
-    // Painel debug: afasta/aproxima a camera (e inclina para ver o mapa de cima quando longe)
-    void zoomBy(float factor);
 
 private:
     float yaw_ = 0.0f, pitch_ = 0.38f, dist_ = 6.5f;
