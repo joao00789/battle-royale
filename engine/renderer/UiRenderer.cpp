@@ -1,4 +1,6 @@
 #include "renderer/UiRenderer.h"
+#include <cmath>
+#include "hud/FontMetrics.h"
 
 namespace br {
 
@@ -6,7 +8,7 @@ namespace {
 const char* kUiVS = R"(#version 300 es
 uniform vec2 uScreen;
 uniform vec2 uCenter;
-uniform float uHalf;
+uniform vec2 uHalf;
 out vec2 vLocal;
 void main() {
     vec2 c = vec2(float(gl_VertexID & 1) * 2.0 - 1.0, float(gl_VertexID >> 1) * 2.0 - 1.0);
@@ -24,6 +26,9 @@ uniform vec4 uColor;
 uniform float uRing;
 uniform float uAA;
 uniform sampler2D uTex;
+uniform vec2 uHalf;
+uniform float uRad;
+uniform vec4 uUV;
 out vec4 outColor;
 float seg(vec2 p, vec2 a, vec2 b) {
     vec2 pa = p - a, ba = b - a;
@@ -36,14 +41,25 @@ void main() {
         float a = 1.0 - smoothstep(1.0 - uAA, 1.0, r);
         if (uRing > 0.0) a *= smoothstep(1.0 - uRing - uAA, 1.0 - uRing, r);
         outColor = vec4(uColor.rgb, uColor.a * a);
-    } else if (uMode == 1 || uMode == 2) {
-        vec2 p = vec2(vLocal.x, -vLocal.y);
+    } else if (uMode == 1 || uMode == 2 || uMode == 6) {
+        vec2 p = vec2(vLocal.x, uMode == 6 ? vLocal.y : -vLocal.y);
         float d = min(seg(p, vec2(-0.45, -0.05), vec2(0.0, 0.40)), seg(p, vec2(0.0, 0.40), vec2(0.45, -0.05)));
         if (uMode == 2) {
             d = min(d, min(seg(p, vec2(-0.45, -0.45), vec2(0.0, 0.0)), seg(p, vec2(0.0, 0.0), vec2(0.45, -0.45))));
         }
         float a = 1.0 - smoothstep(0.07, 0.11, d);
         outColor = vec4(uColor.rgb, uColor.a * a);
+    } else if (uMode == 4) {
+        vec2 p = vLocal * uHalf;
+        vec2 q = abs(p) - (uHalf - vec2(uRad));
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRad;
+        float a = 1.0 - smoothstep(-0.75, 0.75, d);
+        if (uRing > 0.0) a *= smoothstep(-uRing - 0.75, -uRing + 0.75, d);
+        outColor = vec4(uColor.rgb, uColor.a * a);
+    } else if (uMode == 5) {
+        vec2 uv = mix(uUV.xy, uUV.zw, vLocal * 0.5 + 0.5);
+        float a = texture(uTex, uv).r;
+        outColor = vec4(uColor.rgb, uColor.a * smoothstep(0.30, 0.70, a));
     } else {
         float a = 1.0 - smoothstep(1.0 - uAA, 1.0, r);
         vec4 t = texture(uTex, vLocal * 0.5 + 0.5);
@@ -58,11 +74,14 @@ bool UiRenderer::init() {
     uScreen_ = shader_.uniform("uScreen"); uCenter_ = shader_.uniform("uCenter"); uHalf_ = shader_.uniform("uHalf");
     uMode_ = shader_.uniform("uMode"); uColor_ = shader_.uniform("uColor"); uRing_ = shader_.uniform("uRing");
     uAA_ = shader_.uniform("uAA"); uTex_ = shader_.uniform("uTex");
+    uRad_ = shader_.uniform("uRad"); uUV_ = shader_.uniform("uUV");
+    font_.loadImage("ui_font.png", 1, false);
     glGenVertexArrays(1, &vao_);
     return true;
 }
 
 void UiRenderer::shutdown() {
+    font_.destroy();
     if (minimapTex_) glDeleteTextures(1, &minimapTex_);
     if (vao_) glDeleteVertexArrays(1, &vao_);
     minimapTex_ = vao_ = 0;
@@ -102,7 +121,7 @@ void UiRenderer::end() {
 void UiRenderer::quad(int mode, float cx, float cy, float r, const Color& c, float ring) {
     glUniform1i(uMode_, mode);
     glUniform2f(uCenter_, cx, cy);
-    glUniform1f(uHalf_, r);
+    glUniform2f(uHalf_, r, r);
     glUniform4f(uColor_, c.r, c.g, c.b, c.a);
     glUniform1f(uRing_, ring);
     glUniform1f(uAA_, 1.5f / r);
@@ -111,11 +130,75 @@ void UiRenderer::quad(int mode, float cx, float cy, float r, const Color& c, flo
 
 void UiRenderer::disc(float cx, float cy, float r, const Color& c, float ring) { quad(0, cx, cy, r, c, ring); }
 void UiRenderer::chevron(float cx, float cy, float r, const Color& c, bool dbl) { quad(dbl ? 2 : 1, cx, cy, r, c, 0.0f); }
+void UiRenderer::chevronDown(float cx, float cy, float r, const Color& c) { quad(6, cx, cy, r, c, 0.0f); }
 
 void UiRenderer::minimap(float cx, float cy, float r, float alpha) {
     if (!minimapTex_) return;
     glBindTexture(GL_TEXTURE_2D, minimapTex_);
     quad(3, cx, cy, r, Color{1, 1, 1, alpha}, 0.0f);
+}
+
+}  // namespace br
+
+namespace br {
+
+void UiRenderer::rrect(float x, float y, float w, float h, float radius, const Color& c, float ring) {
+    glUniform1i(uMode_, 4);
+    glUniform2f(uCenter_, x + w * 0.5f, y + h * 0.5f);
+    glUniform2f(uHalf_, w * 0.5f, h * 0.5f);
+    glUniform4f(uColor_, c.r, c.g, c.b, c.a);
+    glUniform1f(uRing_, ring);
+    glUniform1f(uRad_, std::fmin(radius, std::fmin(w, h) * 0.5f));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+int UiRenderer::nextCode(const std::string& s, size_t& i) {
+    unsigned char c = (unsigned char)s[i++];
+    if (c < 0x80) return c;
+    if ((c & 0xE0) == 0xC0 && i < s.size()) { int c2 = (unsigned char)s[i++] & 0x3F; return ((c & 0x1F) << 6) | c2; }
+    while (i < s.size() && (((unsigned char)s[i]) & 0xC0) == 0x80) ++i;  // sequencias maiores: ignora
+    return '?';
+}
+
+float UiRenderer::textWidth(const std::string& s, float px) const {
+    float w = 0, k = px / 40.0f;
+    for (size_t i = 0; i < s.size();) {
+        int c = nextCode(s, i);
+        if (c < hudfont::kFirst || c >= hudfont::kFirst + hudfont::kCount) c = '?';
+        w += hudfont::kAdvance[c - hudfont::kFirst] * k;
+    }
+    return w;
+}
+
+void UiRenderer::glyph(float x, float y, float s, int code, const Color& c) {
+    int i = code - hudfont::kFirst;
+    const float cell = float(hudfont::kCell), W = float(hudfont::kCols) * cell, H = float((hudfont::kCount + hudfont::kCols - 1) / hudfont::kCols) * cell;
+    float u0 = float(i % hudfont::kCols) * cell / W, v0 = float(i / hudfont::kCols) * cell / H;
+    glUniform1i(uMode_, 5);
+    glUniform4f(uUV_, u0, v0, u0 + cell / W, v0 + cell / H);
+    glUniform2f(uCenter_, x - 4.0f * s + cell * s * 0.5f, y - 2.0f * s + cell * s * 0.5f);
+    glUniform2f(uHalf_, cell * s * 0.5f, cell * s * 0.5f);
+    glUniform4f(uColor_, c.r, c.g, c.b, c.a);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void UiRenderer::text(float x, float y, float px, const std::string& str, const Color& c, int align, bool shadow) {
+    if (!font_.valid() || str.empty()) return;
+    float w = textWidth(str, px);
+    float pen = align == 1 ? x - w * 0.5f : (align == 2 ? x - w : x);
+    glActiveTexture(GL_TEXTURE0);
+    font_.bind(0);
+    float k = px / 40.0f;
+    for (int pass = shadow ? 0 : 1; pass < 2; ++pass) {
+        float p = pen, o = pass == 0 ? px * 0.06f + 0.8f : 0.0f;
+        Color cc = pass == 0 ? Color{0, 0, 0, c.a * 0.55f} : c;
+        for (size_t i = 0; i < str.size();) {
+            int code = nextCode(str, i);
+            if (code < hudfont::kFirst || code >= hudfont::kFirst + hudfont::kCount) code = '?';
+            if (code != ' ') glyph(p + o, y + o, k, code, cc);
+            p += hudfont::kAdvance[code - hudfont::kFirst] * k;
+        }
+    }
 }
 
 }  // namespace br

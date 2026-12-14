@@ -45,7 +45,7 @@ bool placeObject(World& w, Rng& rng, int cat, int var, float x, float z, float s
             p.tint = randTint(rng, 0.08f);
             p.squash = rng.range(0.92f, 1.12f);
             yOff = -0.12f;
-            occR = (var == 3 ? 1.2f : 1.7f) * scale;
+            occR = (var == 1 ? 1.8f : 2.6f) * scale;
             float tr = models::treeTrunkRadius(var) * scale;
             if (!force && !w.isFree(x, z, occR)) return false;
             w.addCircle({x, z, tr, h - 1.0f, h + 14.0f});
@@ -124,9 +124,10 @@ void scatterVegetation(World& w, uint32_t seed) {
     // ---------------- arvores (florestas) ----------------
     std::vector<Pt> trees;
     {
-        static const float wgt[7] = {0.28f, 0.12f, 0.16f, 0.14f, 0.08f, 0.18f, 0.04f};
-        static const float smin[7] = {0.95f, 0.90f, 0.95f, 0.85f, 0.90f, 0.95f, 0.90f};
-        static const float smax[7] = {1.35f, 1.25f, 1.30f, 1.20f, 1.30f, 1.30f, 1.20f};
+        // 0 redonda, 1 pinheiro, 2 rosa (cerejeira), 3 salgueiro (este ultimo so perto da agua, abaixo)
+        static const float wgt[4] = {0.42f, 0.32f, 0.16f, 0.10f};
+        static const float smin[4] = {0.80f, 0.80f, 0.80f, 0.80f};
+        static const float smax[4] = {1.10f, 1.15f, 1.05f, 1.05f};
         int placed = 0;
         for (int a = 0; a < 90000 && placed < 2400; ++a) {
             float x = rng.range(-kLimit, kLimit), z = rng.range(-kLimit, kLimit);
@@ -137,8 +138,11 @@ void scatterVegetation(World& w, uint32_t seed) {
             if (rng.uniform() > prob) continue;
             float u = rng.uniform(), acc = 0.0f;
             int var = 0;
-            for (int k = 0; k < 7; ++k) { acc += wgt[k]; if (u <= acc) { var = k; break; } }
-            if (h > 16.0f) var = rng.uniform() < 0.5f ? 1 : 3;
+            for (int k = 0; k < 4; ++k) { acc += wgt[k]; if (u <= acc) { var = k; break; } }
+            float wdist = w.waterDistance(x, z, h);
+            if (var == 3 && wdist > 40.0f) var = 0;
+            else if (wdist > 3.0f && wdist < 18.0f && rng.uniform() < 0.35f) var = 3;
+            if (h > 16.0f) var = 1;
             float sc = rng.range(smin[var], smax[var]);
             if (placeObject(w, rng, kTree, var, x, z, sc)) { trees.push_back({x, z}); ++placed; }
         }
@@ -386,9 +390,9 @@ void placeDemoArea(World& w, const Vec3& c, float lakeX, float lakeZ, uint32_t s
     // dx: para leste (longe do lago), dz: norte/sul. Uma amostra de cada elemento, para avaliar o visual junto.
     const Item items[] = {
         // arvores: as sete variacoes
-        {kTree, 0, 26, -20, 1.30f}, {kTree, 1, 34, -2, 1.10f}, {kTree, 2, 24, 14, 1.15f}, {kTree, 3, 14, -14, 1.00f},
-        {kTree, 4, 20, 30, 1.15f}, {kTree, 5, 38, 20, 1.15f}, {kTree, 6, 12, 26, 1.10f}, {kTree, 3, 18, 2, 0.85f},
-        {kTree, 0, 40, -22, 1.20f},
+        {kTree, 0, 26, -20, 1.0f}, {kTree, 1, 34, -2, 1.0f}, {kTree, 2, 24, 14, 1.0f}, {kTree, 3, 14, -14, 1.0f},
+        {kTree, 0, 20, 30, 0.9f}, {kTree, 1, 38, 20, 0.95f}, {kTree, 2, 12, 26, 0.9f}, {kTree, 3, 18, 2, 0.85f},
+        {kTree, 0, 40, -22, 1.0f},
         // pedras e rochas com musgo
         {kRock, 0, 7, -16, 1.0f}, {kRock, 4, 10, -12, 0.9f}, {kRock, 3, 6, 18, 1.1f}, {kRock, 5, 3, 24, 1.1f},
         {kRock, 7, -4, -22, 1.0f}, {kRock, 6, -2, 20, 1.0f}, {kRock, 1, 16, 12, 1.0f}, {kRock, 2, 30, 8, 1.2f},

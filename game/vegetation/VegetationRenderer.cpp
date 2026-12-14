@@ -61,6 +61,7 @@ bool VegetationRenderer::init(const World& world, Quality q) {
             models_[c][v][0].upload(models::buildModel(c, v, 0));
             bool hasLod = c == kTree || c == kPalm || c == kBush;
             if (hasLod) models_[c][v][1].upload(models::buildModel(c, v, 1));
+            if (c == kTree) models_[c][v][2].upload(models::buildModel(c, v, 2));
         }
     rebuildBatches();
     return true;
@@ -116,7 +117,8 @@ void VegetationRenderer::draw(const CameraParams& cam, const Frustum& frustum) {
             if (cull_) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
         }
         int lod = 0;
-        if (b.category == kTree || b.category == kPalm) lod = dist > qs_.treeLodDist ? 1 : 0;
+        if (b.category == kTree) lod = dist > qs_.treeLodDist * 2.4f ? 2 : (dist > qs_.treeLodDist ? 1 : 0);
+        else if (b.category == kPalm) lod = dist > qs_.treeLodDist ? 1 : 0;
         else if (b.category == kBush) lod = dist > qs_.treeLodDist * 0.7f ? 1 : 0;
         models_[b.category][b.variant][lod].draw(b.buf);
         ++drawCalls_;

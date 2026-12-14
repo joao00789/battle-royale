@@ -17,7 +17,7 @@ inline constexpr int kMaxVariants = 8;
 // rochas: 0 media com musgo, 1 baixa larga, 2 alta, 3 grupo, 4 pequena, 5 grande, 6 meio enterrada, 7 de margem
 // toras: 0 inteira, 1 quebrada, 2 com musgo, 3 meio enterrada | grama: 0 baixa, 1 densa, 2 com florzinhas
 // cobertura do chao: 0 folhas caidas, 1 galhos, 2 trevos, 3 pedrinhas com plantas | juncos: 0 junco, 1 vitoria-regia
-inline constexpr int kVariantCount[kCategoryCount] = {7, 2, 8, 3, 4, 3, 3, 2, 3, 4, 2, 4, 2, 2};
+inline constexpr int kVariantCount[kCategoryCount] = {4, 2, 8, 3, 4, 3, 3, 2, 3, 4, 2, 4, 2, 2};
 
 struct Placement {
     int category;

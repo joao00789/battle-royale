@@ -1,3 +1,8 @@
+#include "gameplay/Match.h"
+#include "hud/Hud.h"
+#include "input/TouchControls.h"
+#include "renderer/UiRenderer.h"
+#include "character/Animator.h"
 // Harness de teste no PC: roda o Renderer real do jogo (GLES 3.x via Mesa/llvmpipe) e salva capturas PNG.
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -110,6 +115,10 @@ int main(int argc, char** argv) {
         }
     Vec3 bdir = normalize(Vec3(beach.x - sp.x, 0, beach.z - sp.z));
     shots.push_back({"beach", beach - bdir * 9.0f + Vec3(0, 2.8f, 0), beach + bdir * 8.0f, 2.0f});
+    for (int k = 0; k < 3; ++k) {
+        static const char* nm[3] = {"beachT0", "beachT1", "beachT2"};
+        shots.push_back({nm[k], beach - bdir * 9.0f + Vec3(0, 2.8f, 0), beach + bdir * 8.0f, 2.0f + 0.0333f * float(k)});
+    }
     shots.push_back({"sea", beach - bdir * 3.0f + Vec3(0, 1.8f, 0), beach + bdir * 60.0f + Vec3(0, 1.0f, 0), 3.0f});
     shots.push_back({"overview", Vec3(0, 330, -520), Vec3(0, 0, 0), 1.0f});
     shots.push_back({"sky", sp + Vec3(0, 1.8f, 0), sp + Vec3(40, 25.0f, 20), 1.0f});
@@ -123,6 +132,78 @@ int main(int argc, char** argv) {
         std::string p = outDir + "/" + sh.name + ".png";
         save(p.c_str(), W, H);
         std::fprintf(stderr, "salvo %s\n", p.c_str());
+    }
+    if (getenv("POSES")) {  // folha de poses do personagem (cada animacao assentada por 4 s simulados)
+        struct PoseDef { const char* name; AnimInput in; int emote; bool reload; bool fire; };
+        auto mk = [](float speed, bool grounded = true) { AnimInput a; a.speed = speed; a.grounded = grounded; return a; };
+        std::vector<PoseDef> defs;
+        { AnimInput a = mk(0); defs.push_back({"idle", a, 0, false, false}); }
+        defs.push_back({"walk", mk(2.8f), 0, false, false});
+        defs.push_back({"run", mk(4.2f), 0, false, false});
+        { AnimInput a = mk(0); a.crouching = true; defs.push_back({"crouch", a, 0, false, false}); }
+        { AnimInput a = mk(1.6f); a.crouching = true; defs.push_back({"crouchwalk", a, 0, false, false}); }
+        { AnimInput a = mk(2, false); a.vy = 4; defs.push_back({"jump", a, 0, false, false}); }
+        { AnimInput a = mk(2, false); a.vy = -6; defs.push_back({"fall", a, 0, false, false}); }
+        { AnimInput a = mk(2.8f); a.swimming = true; defs.push_back({"swim", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.swimming = true; defs.push_back({"swimidle", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.dead = true; defs.push_back({"dead", a, 0, false, false}); }
+        { AnimInput a = mk(0, false); a.freefall = true; defs.push_back({"freefall", a, 0, false, false}); }
+        { AnimInput a = mk(0, false); a.parachute = true; defs.push_back({"parachute", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.inPlane = true; defs.push_back({"plane", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.armed = true; defs.push_back({"armed", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.armed = true; a.aiming = true; defs.push_back({"aim", a, 0, false, false}); }
+        { AnimInput a = mk(4.2f); a.armed = true; defs.push_back({"armedrun", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.armed = true; a.aiming = true; defs.push_back({"reload", a, 0, true, false}); }
+        { AnimInput a = mk(0); defs.push_back({"wave", a, 1, false, false}); }
+        { AnimInput a = mk(0); defs.push_back({"dance", a, 2, false, false}); }
+        Vec3 fp = sp;
+        for (const PoseDef& d : defs) {
+            Animator& an = r.character().anim();
+            an.emote(d.emote);
+            an.snap();
+            float tt = 0;
+            for (int i = 0; i < 120; ++i) { an.update(1.0f / 30.0f, d.in); tt += 1.0f / 30.0f; if (d.reload && i == 80) an.reload(); }
+            if (d.reload) for (int i = 0; i < 25; ++i) an.update(1.0f / 30.0f, d.in);
+            Vec3 cp = fp + Vec3(2.4f, 1.3f, 3.0f), tg = fp + Vec3(0, 0.9f, 0);
+            CameraParams cam = makeCam(cp, tg);
+            for (int f = 0; f < 2; ++f) r.render(cam, fp, 0.0f, 1.0f);
+            glFinish();
+            std::string pth = outDir + "/pose_" + d.name + ".png";
+            save(pth.c_str(), W, H);
+        }
+    }
+    if (getenv("HUD")) {
+        UiRenderer ui; ui.init();
+        TouchControls tc; tc.setScreen(W, H, 1.6f);
+        Match m; m.init(world); m.phase = Phase::Playing; m.weapon[1] = kRifle; m.mag[1] = 30; m.current = 1; m.mag[1] = 22; m.reserve = 64; m.armor = 60; m.health = 78; m.kills = 3; m.medkits = 2;
+        m.say("Pegou: Fuzil"); m.say("Kit médico usado (+50)");
+        Vec3 fp = world.demoCenter(); fp.y = world.terrainHeight(fp.x, fp.z) ;
+        Animator& an = r.character().anim();
+        AnimInput ai; ai.armed = true; ai.aiming = true; ai.speed = 0.0f;
+        an.snap(); for (int i = 0; i < 60; ++i) an.update(1.0f / 30.0f, ai);
+        Vec3 pp = fp + Vec3(-14, 0, 6); pp.y = world.groundHeight(pp.x, pp.z);
+        auto frame = [&](const char* name, Phase ph, bool edit, float alt) {
+            m.phase = ph; m.nearLoot = ph == Phase::Playing ? 0 : -1;
+            if (m.nearLoot == 0 && m.loot.empty()) m.nearLoot = -1;
+            if (ph == Phase::Plane) m.planePos = Vec3(pp.x, 150, pp.z);
+            if (edit) { tc.onDown(1, tc.cx(kBtnEdit), tc.cy(kBtnEdit)); tc.onUp(1); }
+            Hud::updateVisibility(tc, m);
+            Vec3 cpos = pp + Vec3(3.2f, 2.4f, 4.6f), tg = pp + Vec3(0, 1.5f, 0);
+            CameraParams cam = makeCam(cpos, tg);
+            m.tracers.clear(); m.tracers.push_back({pp + Vec3(0.3f, 1.4f, 0.5f), pp + Vec3(-8, 1.6f, -30), 1.0f});
+            SceneExtras ex; ex.showPlayer = ph != Phase::Plane; ex.tracers.push_back({pp + Vec3(0.3f, 1.4f, 0.4f), pp + Vec3(-6, 1.7f, -26)});
+            if (ph == Phase::Plane) { ex.plane = true; ex.planePos = Vec3(pp.x, 150, pp.z); ex.planeYaw = 1.5707963f; cam = makeCam(Vec3(pp.x - 40, 160, pp.z + 22), Vec3(pp.x, 150, pp.z)); }
+            for (int f = 0; f < 2; ++f) r.render(cam, pp, 0.0f, 1.0f, false, &ex);
+            ui.begin(W, H);
+            Player dummy;
+            Hud::draw(ui, tc, m, dummy, pp, 0.6f, 58.0f, alt);
+            ui.end();
+            glFinish();
+            save((outDir + "/" + name + ".png").c_str(), W, H);
+        };
+        frame("hud_play", Phase::Playing, false, 0);
+        frame("hud_plane", Phase::Plane, false, 150);
+        frame("hud_edit", Phase::Playing, true, 0);
     }
     // benchmark simples (CPU software, so serve para comparar antes/depois)
     {

@@ -80,6 +80,12 @@ struct Mat4 {
         r.m[0] = c; r.m[8] = s; r.m[2] = -s; r.m[10] = c;
         return r;
     }
+    static Mat4 rotateX(float a) {
+        Mat4 r = identity();
+        float c = std::cos(a), s = std::sin(a);
+        r.m[5] = c; r.m[9] = -s; r.m[6] = s; r.m[10] = c;
+        return r;
+    }
     // posicao * rotacao em Y * escala uniforme
     static Mat4 trs(const Vec3& p, float yaw, float s) {
         Mat4 r = rotateY(yaw);

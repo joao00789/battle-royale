@@ -27,7 +27,7 @@ private:
     const World* world_ = nullptr;
     Quality quality_ = Quality::Medium;
     QualitySettings qs_{};
-    Mesh models_[kCategoryCount][kMaxVariants][2];
+    Mesh models_[kCategoryCount][kMaxVariants][3];
     std::vector<Batch> batches_;
     bool cull_ = true;
     int drawCalls_ = 0;

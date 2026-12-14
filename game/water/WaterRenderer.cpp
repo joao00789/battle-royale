@@ -168,6 +168,8 @@ void WaterRenderer::draw(const Mat4& viewProj, const CameraParams& cam, float ti
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1.0f, -2.0f);
     glDisable(GL_CULL_FACE);
     // rios e lagos primeiro, oceano por ultimo (mistura correta na foz)
     for (int pass = 0; pass < 2; ++pass)
@@ -181,6 +183,7 @@ void WaterRenderer::draw(const Mat4& viewProj, const CameraParams& cam, float ti
             glDrawElements(GL_TRIANGLES, b.count, GL_UNSIGNED_INT, nullptr);
         }
     glBindVertexArray(0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glEnable(GL_CULL_FACE);

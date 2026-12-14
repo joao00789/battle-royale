@@ -11,6 +11,7 @@ public:
     void update(float dt, const World& world, const Vec3& playerPos, float deltaYaw, float deltaPitch);
     CameraParams params() const;
     float yaw() const { return yaw_; }
+    void setDistance(float d) { dist_ = d; }
     void setYaw(float y) { yaw_ = y; }
 
 private:

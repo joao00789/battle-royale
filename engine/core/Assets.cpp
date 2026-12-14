@@ -11,10 +11,13 @@ namespace assets {
 namespace {
 void* g_manager = nullptr;
 std::string g_root = ".";
+std::string g_writable = ".";
 }  // namespace
 
 void setAndroidManager(void* m) { g_manager = m; }
 void setRootDir(const std::string& dir) { g_root = dir; }
+void setWritableDir(const std::string& dir) { g_writable = dir; }
+std::string writablePath(const char* name) { return g_writable + "/" + name; }
 
 bool read(const char* path, std::vector<uint8_t>& out) {
     out.clear();

@@ -1,5 +1,6 @@
 #include "assets/ProceduralModels.h"
 #include <cmath>
+#include "assets/BrmModels.h"
 
 namespace br {
 namespace models {
@@ -52,7 +53,7 @@ MeshData shadowDisc() {
 
 MeshData buildModel(int category, int variant, int lod) {
     switch (category) {
-        case kTree: return broadleafTree(variant, lod);
+        case kTree: { MeshData m; if (loadGlbTree(variant, lod, m)) return m; return broadleafTree(variant % 7, lod); }
         case kPalm: return palmTree(variant, lod);
         case kRock: return rock(variant);
         case kBush: return bush(variant, lod);
@@ -78,8 +79,8 @@ const std::vector<ColliderCircle>& rockColliders(int variant) {
 }
 
 float treeTrunkRadius(int variant) {
-    static const float r[7] = {0.62f, 0.5f, 0.7f, 0.38f, 0.55f, 0.66f, 0.58f};
-    return r[variant % 7] * 1.1f;
+    static const float r[kGlbTreeCount] = {0.62f, 0.40f, 0.72f, 0.66f};  // redonda, pinheiro, rosa, salgueiro
+    return r[variant % kGlbTreeCount] * 1.05f;
 }
 
 LogDims logDims(int variant) {

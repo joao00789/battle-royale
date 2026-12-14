@@ -12,7 +12,9 @@ void OrbitCamera::update(float dt, const World& world, const Vec3& playerPos, fl
     if (first_) { target_ = desired; first_ = false; }
     else target_ = target_ + (desired - target_) * (1.0f - std::exp(-14.0f * dt));
     pos_ = target_ + Vec3(std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_), std::cos(pitch_) * std::cos(yaw_)) * dist_;
-    float minY = std::max(world.terrainHeight(pos_.x, pos_.z), 0.0f) + 0.6f;  // nao atravessa o chao nem o mar
+    float th = world.terrainHeight(pos_.x, pos_.z), lv = 0.0f;
+    float minY = th + 0.6f;
+    if (world.waterDistance(pos_.x, pos_.z, th, &lv) < 0.0f) minY = std::max(minY, lv + 0.5f);  // nao atravessa o chao nem a agua (mar, lagos, rios)
     if (pos_.y < minY) pos_.y = minY;
 }
 

@@ -2,6 +2,8 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include "gameplay/Match.h"
+#include "character/Animator.h"
 #include "player/Player.h"
 #include "world/World.h"
 #include "world/HouseSpec.h"
@@ -99,13 +101,47 @@ int main() {
     std::printf("[5] jogador nao chega ao centro de pedras: %d de %d\n", rockHit, rockTot);
     CHECK(rockHit >= rockTot * 99 / 100, "colisao de pedras fraca");
 
-    // 6) agua funda bloqueia: andar para o centro do lago 0
+    // 6) nado: entrar no lago, boiar na superficie, atravessar e sair pela margem de volta
     {
         Player pl; Vec3 s = w.demoCenter(); s.y = w.groundHeight(s.x, s.z); pl.reset(s);
-        for (int i = 0; i < 1200; ++i) pl.update(1/60.f, -1.0f, 0.0f, 0, false, true, w);  // anda para -x (lago)
-        float lv = 0; float h = w.groundHeight(pl.pos.x, pl.pos.z); w.waterDistance(pl.pos.x, pl.pos.z, h, &lv);
-        std::printf("[6] parou em x=%.1f; profundidade da agua ali = %.2f m\n", pl.pos.x, lv - h);
-        CHECK(lv - h <= 1.25f, "jogador entrou em agua funda");
+        bool everSwam = false; float minDepthSwim = 1e9f, maxDepthSwim = 0; float lv = 0;
+        for (int i = 0; i < 1500; ++i) {
+            pl.update(1 / 60.f, -1.0f, 0.0f, 0, false, true, w);  // para -x (lago)
+            if (pl.swimming()) {
+                everSwam = true;
+                float g = w.groundHeight(pl.pos.x, pl.pos.z); w.waterDistance(pl.pos.x, pl.pos.z, g, &lv);
+                float below = lv - pl.pos.y;
+                minDepthSwim = std::min(minDepthSwim, below); maxDepthSwim = std::max(maxDepthSwim, below);
+            }
+        }
+        float xFar = pl.pos.x;
+        std::printf("[6a] entrou no lago e nadou: %s; pes ficaram %.2f..%.2f m abaixo da superficie; parou em x=%.1f\n", everSwam ? "sim" : "NAO", minDepthSwim, maxDepthSwim, xFar);
+        CHECK(everSwam, "jogador nao nadou");
+        CHECK(minDepthSwim > 1.1f && maxDepthSwim < 1.4f, "altura de nado fora do esperado");
+        CHECK(pl.pos.x > -300.0f, "atravessou o mundo?");
+        // volta nadando e sai
+        for (int i = 0; i < 2400; ++i) pl.update(1 / 60.f, 1.0f, 0.0f, 0, false, true, w);  // para +x
+        float g = w.groundHeight(pl.pos.x, pl.pos.z);
+        std::printf("[6b] voltou para a margem: x=%.1f nadando=%d no chao=%d y=%.2f (chao %.2f)\n", pl.pos.x, pl.swimming(), pl.grounded(), pl.pos.y, g);
+        CHECK(!pl.swimming() && pl.grounded() && std::fabs(pl.pos.y - g) < 0.05f, "nao saiu da agua");
+    }
+    {   // mar aberto: vai ate a praia mais proxima, entra no mar e nada; nunca passa do limite do mundo
+        Vec3 sp = w.spawn(); Vec3 beach(0, 0, 0); bool found = false;
+        for (int ang = 0; ang < 360 && !found; ang += 5)
+            for (float rr = 20; rr < 600; rr += 2) {
+                float x = sp.x + std::cos(ang * 0.01745f) * rr, z = sp.z + std::sin(ang * 0.01745f) * rr;
+                if (std::fabs(x) < 600 && std::fabs(z) < 600 && w.terrainHeight(x, z) < 0.35f) { beach = Vec3(x, w.terrainHeight(x, z), z); found = true; break; }
+            }
+        Vec3 dir = normalize(Vec3(beach.x - sp.x, 0, beach.z - sp.z));
+        Player pl; Vec3 st(beach.x - dir.x * 6, 0, beach.z - dir.z * 6); st.y = w.groundHeight(st.x, st.z); pl.reset(st);
+        bool swam = false; bool surfaceOk = true;
+        for (int i = 0; i < 4000; ++i) {
+            pl.update(1 / 60.f, dir.x, -dir.z, 0, false, true, w);
+            if (pl.swimming()) { swam = true; if (std::fabs(pl.pos.y - (0.0f - 1.25f)) > 0.15f) surfaceOk = false; }
+        }
+        std::printf("[6c] mar: nadou=%d, altura de nado ok=%d, posicao final (%.0f,%.0f)\n", swam, surfaceOk, pl.pos.x, pl.pos.z);
+        CHECK(swam && surfaceOk, "nado no mar falhou");
+        CHECK(std::fabs(pl.pos.x) <= kWorldSize * 0.5f && std::fabs(pl.pos.z) <= kWorldSize * 0.5f, "saiu do mundo");
     }
     // 7) casas sobrepostas: amostra a planta de cada casa (com escada) e procura pontos dentro da planta de outra (margem 0,3 m)
     {
@@ -164,6 +200,67 @@ int main() {
         }
         std::printf("[8] casas em L: %d | chegou ao telhado pela escada: %d | entrou no quartinho do telhado: %d | nao cai pelas bordas: %d\n", nL, okStairs, okRoom, okEdge);
         CHECK(okStairs == nL && okRoom == nL && okEdge == nL, "escada/telhado falhou");
+    }
+    // ---- partida: aviao -> queda livre -> paraquedas -> pouso; itens; tiro; recarga
+    {
+        Match m; m.init(w); Player pl; pl.reset(w.spawn());
+        TouchState idle; Vec3 cf(0, 0, -1);
+        int steps = 0; bool sawFree = false, sawChute = false;
+        for (int i = 0; i < 60 * 8; ++i) m.update(1 / 60.f, idle, 0.0f, Vec3(), cf, Vec3(), pl, w);   // 8 s no aviao
+        bool stillPlane = m.phase == Phase::Plane;
+        TouchState jump; jump.jump = true;
+        m.update(1 / 60.f, jump, 0.0f, Vec3(), cf, Vec3(), pl, w);
+        for (; steps < 60 * 120 && m.phase != Phase::Playing; ++steps) {
+            if (m.phase == Phase::Freefall) sawFree = true;
+            if (m.phase == Phase::Parachute) sawChute = true;
+            TouchState f; f.moveY = 1.0f;
+            m.update(1 / 60.f, f, 0.0f, Vec3(), cf, Vec3(), pl, w);
+        }
+        bool landed = m.phase == Phase::Playing && std::fabs(pl.pos.y - w.groundHeight(pl.pos.x, pl.pos.z)) < 0.5f && std::isfinite(pl.pos.x);
+        std::printf("[9] voo: no aviao 8 s=%d queda livre=%d paraquedas=%d pousou=%d (%.1f s) em (%.0f, %.0f)\n", stillPlane, sawFree, sawChute, landed, steps / 60.0f, pl.pos.x, pl.pos.z);
+        CHECK(stillPlane && sawFree && sawChute && landed, "fluxo de voo falhou");
+
+        // itens: vai ate o primeiro item e pega
+        int before = 0; for (auto& l : m.loot) before += l.taken ? 0 : 1;
+        int picked = 0, wp = 0;
+        for (size_t i = 0; i < m.loot.size() && i < 40; ++i) {
+            pl.reset(m.loot[i].pos);
+            TouchState nop; m.update(1 / 60.f, nop, 0, Vec3(), cf, Vec3(), pl, w);
+            if (m.nearLoot != int(i)) continue;
+            int t = m.loot[i].type; TouchState pk; pk.pickup = true;
+            m.update(1 / 60.f, pk, 0, Vec3(), cf, Vec3(), pl, w);
+            if (m.loot[i].taken) { ++picked; if (t <= kItemSmg) ++wp; }
+        }
+        int after = 0; for (auto& l : m.loot) after += l.taken ? 0 : 1;
+        std::printf("[10] itens: pegou %d de 40 testados (armas %d); restantes %d -> %d\n", picked, wp, before, after);
+        CHECK(picked >= 36 && wp > 0, "pegar itens falhou");
+
+        // tiro: parede da casa 0 a 10 m
+        m.weapon[0] = kRifle; m.mag[0] = 30; m.reserve = 60; m.current = 0;
+        const HouseInfo& h = w.houses()[0];
+        Vec3 pp(h.x - std::sin(h.yaw) * 14.0f, 0, h.z - std::cos(h.yaw) * 14.0f); pp.y = w.groundHeight(pp.x, pp.z); pl.reset(pp);
+        Vec3 aim = normalize(Vec3(h.x - pp.x, 0, h.z - pp.z));
+        TouchState fire; fire.fire = true;
+        m.update(1 / 60.f, fire, 0, pp + Vec3(0, 1.6f, 0), aim, pp + Vec3(0, 1.4f, 0), pl, w);
+        bool shot = m.firedNow && m.mag[0] == 29 && !m.tracers.empty();
+        float dist = shot ? length(m.tracers.back().b - m.tracers.back().a) : 0;
+        TouchState rl; rl.reload = true; m.update(1 / 60.f, rl, 0, pp + Vec3(0, 1.6f, 0), aim, pp, pl, w);
+        bool started = m.reloading();
+        for (int i = 0; i < 60 * 3; ++i) { TouchState n; m.update(1 / 60.f, n, 0, pp, aim, pp, pl, w); }
+        std::printf("[11] tiro: disparou=%d traco %.1f m (parede a ~%.0f m) | recarga iniciou=%d municao final %d/%d\n", shot, dist, 14.0f, started, m.mag[0], m.reserve);
+        CHECK(shot && dist > 5.0f && dist < 40.0f && started && m.mag[0] == 30 && m.reserve == 59, "tiro/recarga falhou");
+    }
+    // ---- esqueleto/animacao: poses finitas, pes perto do chao ao andar
+    {
+        Animator a; AnimInput in; in.speed = 2.6f; bool fin = true; float minFoot = 9, maxFoot = -9;
+        for (int i = 0; i < 300; ++i) {
+            a.update(1 / 60.f, in);
+            for (int b = 0; b < kBoneCount; ++b) for (int k = 0; k < 16; ++k) if (!std::isfinite(a.skin()[b].m[k])) fin = false;
+            const float* m = a.skin()[kFootL].m; Vec3 f(m[0]*0.068f+m[4]*-0.455f+m[12], m[1]*0.068f+m[5]*-0.455f+m[13], 0);
+            if (i > 60) { minFoot = std::fmin(minFoot, f.y); maxFoot = std::fmax(maxFoot, f.y); }
+        }
+        std::printf("[12] animacao: matrizes finitas=%d, pe esquerdo varia de %.2f a %.2f (modelo: -0.455 em pe)\n", fin, minFoot, maxFoot);
+        CHECK(fin && minFoot > -0.52f && maxFoot < -0.2f, "animacao de andar fora do esperado");
     }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;

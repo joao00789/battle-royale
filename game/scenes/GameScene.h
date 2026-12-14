@@ -4,6 +4,7 @@
 #include "camera/Camera.h"
 #include "camera/OrbitCamera.h"
 #include "input/TouchControls.h"
+#include "gameplay/Match.h"
 #include "player/Player.h"
 #include "renderer/Renderer.h"
 #include "renderer/UiRenderer.h"
@@ -30,6 +31,8 @@ private:
     Renderer renderer_;
     UiRenderer ui_;
     TouchControls controls_;
+    Match match_;
+    float fps_ = 60.0f, camDist_ = 6.5f;
     std::vector<uint8_t> minimap_;
     int minimapSize_ = 0;
     bool worldReady_ = false;

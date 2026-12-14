@@ -56,7 +56,7 @@ void onCmd(android_app* app, int32_t cmd) {
     App* a = static_cast<App*>(app->userData);
     switch (cmd) {
         case APP_CMD_INIT_WINDOW:
-            if (app->window && a->egl.init(app->window) && (br::assets::setAndroidManager(app->activity->assetManager), a->scene.init())) {
+            if (app->window && a->egl.init(app->window) && (br::assets::setAndroidManager(app->activity->assetManager), br::assets::setWritableDir(app->activity->internalDataPath ? app->activity->internalDataPath : "."), a->scene.init())) {
                 a->scene.resize(a->egl.width(), a->egl.height(), screenDp(app));
                 a->running = true;
             } else {

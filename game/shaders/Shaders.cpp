@@ -29,6 +29,9 @@ void main() {
     world.x += sin(ph) * 0.085 * aSway * gust;
     world.z += cos(ph * 0.9 + 1.3) * 0.065 * aSway * gust;
     world.y += sin(ph * 1.7) * 0.02 * aSway;
+    // tremulo das folhas: cada ponto da copa vibra um pouco fora de fase (aumenta com o peso de vento)
+    float fl = sin(uTime * 3.3 + dot(aPos, vec3(3.1, 2.3, 4.3)) + origin.x) * 0.032 * aSway * gust;
+    world.x += fl; world.z -= fl * 0.7; world.y += fl * 0.5;
     vNormal = mat3(model) * aNormal;
     vColor = aColor * aTint;
     vWorld = world.xyz;
@@ -193,6 +196,7 @@ void main() {
     float far = 1.0 - smoothstep(60.0, 220.0, length(p.xz - uCamPos.xz));
     vBaseY = p.y;
     p.y += waveH(q, uTime) * uWave.x * shore * far;
+    p.y += 0.03;                                            // folga: evita z-fighting com a areia na linha d'agua
     vWorld = p;
     vFlow = aFlow;
     gl_Position = uViewProj * vec4(p, 1.0);
@@ -289,15 +293,20 @@ void main() {
         col += vec3(1.0, 0.96, 0.80) * smoothstep(0.35, 0.60, sp) * 0.7;
     }
 
-    // espuma da margem: faixa branca com borda ondulada + linha de onda que avanca e recua
+    // espuma da margem. Tudo aqui e SUAVE e estavel no tempo: ruido espacial estatico (sem rolar por pixel), limiares
+    // alargados por fwidth(depth) (sem cintilacao/serrilhado) e fase do anel dependente so do tempo global.
     float fw = uStyle.y;
-    float nz = vnoise(vWorld.xz * 0.9 + vec2(uTime * 0.15, 0.0));
-    float breathe = 0.85 + 0.15 * sin(uTime * 1.1 + vWorld.x * 0.08 + vWorld.z * 0.05);
-    float edge = fw * (0.50 + 0.60 * nz) * breathe;
-    float foam = 1.0 - smoothstep(edge * 0.80, edge, depth);
-    float ph = fract(uTime * 0.11 + nz * 0.25);
+    float fwD = max(fwidth(depth), 1e-4);
+    float nzS = vnoise(vWorld.xz * 0.20);                       // borda irregular, parada
+    float nzT = vnoise(vWorld.xz * 0.35 + vec2(uTime * 0.03, uTime * 0.02));  // modulacao lenta do anel
+    float breathe = 0.92 + 0.08 * sin(uTime * 0.9 + dot(vWorld.xz, vec2(0.045, 0.03)));
+    float edge = fw * (0.55 + 0.55 * nzS) * breathe;
+    float soft = max(edge * 0.22, fwD * 1.5);
+    float foam = 1.0 - smoothstep(edge - soft, edge, depth);
+    float ph = fract(uTime * 0.10 + nzS * 0.18);
     float ringD = fw * (1.3 + 1.3 * ph);
-    float ring = (1.0 - smoothstep(0.0, fw * 0.28, abs(depth - ringD))) * (1.0 - ph) * 0.85 * step(0.35, nz);
+    float rsoft = max(fw * 0.26, fwD * 1.5);
+    float ring = (1.0 - smoothstep(0.0, rsoft, abs(depth - ringD))) * (1.0 - ph) * 0.80 * smoothstep(0.25, 0.60, nzT);
     foam = clamp(max(foam, ring), 0.0, 1.0);
     col = mix(col, vec3(1.0, 1.0, 0.98), foam);
 
@@ -307,6 +316,105 @@ void main() {
     float fog = smoothstep(uFogStart, uFogEnd, length(vWorld - uCamPos));
     col = mix(col, uFogColor, fog);
     outColor = vec4(col, alpha);
+}
+)";
+
+const char* const kLeafVS = R"(#version 300 es
+layout(location = 0) in vec4 aPosSize;   // xyz = centro, w = tamanho
+layout(location = 1) in vec4 aColPhase;  // rgb = cor, a = fase (giro)
+uniform mat4 uViewProj;
+uniform vec3 uRight;
+uniform vec3 uUp;
+uniform float uTime;
+out vec2 vUV;
+out vec3 vColor;
+out vec3 vWorld;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+    vUV = c;
+    float ph = aColPhase.a;
+    // gira no plano da tela e "vira" (tumbling): a largura encolhe e volta
+    float a = ph * 1.7 + uTime * 0.8;
+    float flip = 0.25 + 0.75 * abs(cos(ph * 2.3 + uTime * 2.1));
+    vec2 q = vec2(c.x * flip, c.y);
+    vec2 r = vec2(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
+    vec3 world = aPosSize.xyz + (uRight * r.x + uUp * r.y) * aPosSize.w;
+    vWorld = world;
+    vColor = aColPhase.rgb * (0.82 + 0.18 * cos(ph * 2.3 + uTime * 2.1));  // brilha quando vira para a luz
+    gl_Position = uViewProj * vec4(world, 1.0);
+}
+)";
+
+const char* const kLeafFS = R"(#version 300 es
+precision highp float;
+in vec2 vUV;
+in vec3 vColor;
+in vec3 vWorld;
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+uniform float uFogStart;
+uniform float uFogEnd;
+out vec4 outColor;
+void main() {
+    // forma de folha: elipse com ponta (formato de gota) e nervura central mais escura
+    float y = vUV.y * 0.5 + 0.5;
+    float wdt = sin(clamp(y, 0.0, 1.0) * 3.14159) * (1.0 - 0.35 * y);
+    if (abs(vUV.x) > wdt * 0.95) discard;
+    vec3 col = vColor;
+    col *= 1.0 - 0.22 * smoothstep(0.10, 0.0, abs(vUV.x));
+    float fog = smoothstep(uFogStart, uFogEnd, length(vWorld - uCamPos));
+    outColor = vec4(mix(col, uFogColor, fog), 1.0);
+}
+)";
+
+const char* const kSkinVS = R"(#version 300 es
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV;
+layout(location = 3) in uvec4 aJoints;
+layout(location = 4) in vec4 aWeights;
+uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform mat4 uBones[17];
+out vec3 vNormal;
+out vec2 vUV;
+out vec3 vWorld;
+void main() {
+    mat4 skin = uBones[aJoints.x] * aWeights.x + uBones[aJoints.y] * aWeights.y + uBones[aJoints.z] * aWeights.z + uBones[aJoints.w] * aWeights.w;
+    vec4 local = skin * vec4(aPos, 1.0);
+    vec4 world = uModel * local;
+    vNormal = mat3(uModel) * (mat3(skin) * aNormal);
+    vUV = aUV;
+    vWorld = world.xyz;
+    gl_Position = uViewProj * world;
+}
+)";
+
+const char* const kSkinFS = R"(#version 300 es
+precision highp float;
+in vec3 vNormal;
+in vec2 vUV;
+in vec3 vWorld;
+uniform sampler2D uTex;
+uniform vec3 uLightDir;
+uniform vec3 uCamPos;
+uniform vec3 uFogColor;
+uniform float uFogStart;
+uniform float uFogEnd;
+out vec4 outColor;
+void main() {
+    vec4 tx = texture(uTex, vUV);
+    vec3 N = normalize(vNormal);
+    if (!gl_FrontFacing) N = -N;
+    float ndl = dot(N, -uLightDir);
+    float mid = smoothstep(-0.38, -0.12, ndl);
+    float lit = smoothstep(0.05, 0.22, ndl);
+    vec3 light = mix(vec3(0.58, 0.64, 0.88), mix(vec3(0.84, 0.87, 0.95), vec3(1.10, 1.04, 0.92), lit), mid);
+    vec3 col = tx.rgb * light;
+    vec3 V = normalize(uCamPos - vWorld);
+    col += pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.10 * vec3(1.0, 0.95, 0.85) * lit;
+    float fog = smoothstep(uFogStart, uFogEnd, length(vWorld - uCamPos));
+    outColor = vec4(mix(col, uFogColor, fog), 1.0);
 }
 )";
 

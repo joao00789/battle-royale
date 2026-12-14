@@ -14,6 +14,7 @@ Direção de arte: natureza estilo anime (inspiração Ghibli): cel shading em 3
 - **Casas entráveis** (4 tipos grandes: 3 retangulares de ~10 a 14 m e a casa em L de 14 x 12 m com teto plano, escada externa até o telhado andável e quartinho em cima): sem porta (vão aberto), piso, telhado fechado, janelas, chaminé, 3 caixas de loot por casa (`World::lootSpots()`)
 - **Água** (shader próprio por tipo: oceano, lago, lagoa, rio/riacho): profundidade por pixel lida do terreno, faixas de cor raso→fundo, ondas somadas, reflexo estilizado do céu, brilho do sol, linhas de onda desenhadas, espuma na margem
 - **Qualidade Baixa/Média/Alta** (`engine/renderer/Quality.h`): densidade da vegetação, distâncias de desenho, LOD, resolução do céu, malha e efeitos da água
+- **Nado**: o jogador entra em água funda (mar, lagos, rios), nada na superfície e sai pelas margens
 - Jogador (cápsula), câmera 3ª pessoa, HUD mobile (analógico, câmera, pulo, correr, minimapa)
 
 ## Como ver a cena de demonstração
@@ -39,3 +40,8 @@ Feitos no PC com `tools/pc_harness/build_and_run.sh` (usa o `Renderer`/`World`/`
 - `game/vegetation/` — Scatter (distribuição), VegetationRenderer (instancing) · `game/environment/` — SkyRenderer
 - `game/assets/` — modelos procedurais (árvores, plantas, pedras/toras, casas) · `game/shaders/` — todos os shaders
 - `game/player`, `game/camera`, `game/scenes` · `tools/pc_harness/` — testes no PC (fora do APK)
+
+## v0.5 — novidades
+- Árvores do usuário (GLB) com vento e folhas caindo; personagem do usuário com esqueleto e ~20 animações procedurais; HUD estilo Free Fire com botão de tiro móvel (botão HUD → arrastar → Salvar); avião do usuário com queda livre e paraquedas; armas, itens e recarga. Detalhes em `CONTEXTO.md`.
+- Conversores: `tools/asset_pipeline/convert_trees.py`, `convert_player.py`, `convert_plane.py` (Python + numpy + PIL).
+- NÃO testado: build Android (NDK), FPS/memória em aparelho, toque real. Sem inimigos/bots nem multiplayer.

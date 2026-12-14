@@ -1,6 +1,8 @@
 #include "scenes/GameScene.h"
 #include <cmath>
+#include "character/CharacterRenderer.h"
 #include "core/Log.h"
+#include "hud/Hud.h"
 
 namespace br {
 
@@ -9,11 +11,13 @@ bool GameScene::init() {
         world_.generate(20261212u);
         player_.reset(world_.spawn());
         camera_.setYaw(world_.spawnYaw());  // comeca na area de demonstracao (lago + vegetacao + vila)
+        match_.init(world_);
         worldReady_ = true;
         LOGI("Mundo gerado: %zu objetos, %zu vilas", world_.props().size(), world_.villages().size());
     }
     if (!renderer_.init(world_, Quality::Medium)) return false;
     if (!ui_.init()) return false;
+    controls_.loadLayout();  // posicoes salvas dos botoes (pasta gravavel ja definida)
     buildMinimap();
     return true;
 }
@@ -64,27 +68,66 @@ void GameScene::buildMinimap() {
 
 void GameScene::update(float dt) {
     time_ += dt;
+    if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
     TouchState in = controls_.consume();
-    camera_.update(dt, world_, player_.pos, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
-    player_.update(dt, in.moveX, in.moveY, camera_.yaw(), in.jump, in.run, world_);
+    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : 6.5f));
+    camDist_ += (wantDist - camDist_) * (1.0f - std::exp(-3.0f * dt));
+    camera_.setDistance(camDist_);
+    Vec3 target = match_.phase == Phase::Plane ? match_.planePos : match_.playerPosition(player_);
+    camera_.update(dt, world_, target, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
+    CameraParams cp = camera_.params();
+    CharacterRenderer& ch = renderer_.character();
+    Vec3 mm = ch.anim().muzzleModel();
+    Vec3 muzzle = Vec3(0, 0, 0);
+    {
+        Mat4 cm = CharacterRenderer::modelMatrix(player_.pos, player_.yaw);
+        muzzle = Vec3(cm.m[0] * mm.x + cm.m[4] * mm.y + cm.m[8] * mm.z + cm.m[12], cm.m[1] * mm.x + cm.m[5] * mm.y + cm.m[9] * mm.z + cm.m[13],
+                      cm.m[2] * mm.x + cm.m[6] * mm.y + cm.m[10] * mm.z + cm.m[14]);
+    }
+    match_.update(dt, in, camera_.yaw(), cp.pos, cp.forward, muzzle, player_, world_);
+    Animator& an = ch.anim();
+    an.update(dt, match_.animInput(player_));
+    if (match_.firedNow) an.fire();
+    if (match_.reloadNow) an.reload();
+    Hud::updateVisibility(controls_, match_);
 }
 
 void GameScene::render() {
-    renderer_.render(camera_.params(), player_.pos, player_.yaw, time_);
+    SceneExtras ex;
+    ex.showPlayer = match_.phase != Phase::Plane;
+    if (match_.phase == Phase::Plane) { ex.plane = true; ex.planePos = match_.planePos; ex.planeYaw = match_.planeYaw; ex.propAngle = match_.propAngle; }
+    else if (match_.phase == Phase::Freefall || match_.phase == Phase::Parachute) {
+        // o aviao continua seguindo a rota depois que o jogador pula
+        ex.plane = true; ex.planePos = match_.planePos; ex.planeYaw = match_.planeYaw; ex.propAngle = match_.propAngle;
+    }
+    if (match_.phase == Phase::Parachute) { ex.canopy = match_.canopy; ex.canopyPos = match_.airPos; ex.canopyYaw = match_.airYaw; }
+    static const Vec3 tints[kItemTypeCount] = {{0.95f, 0.60f, 0.25f}, {0.95f, 0.30f, 0.25f}, {0.90f, 0.45f, 0.80f}, {0.98f, 0.88f, 0.30f}, {0.35f, 0.90f, 0.45f}, {0.40f, 0.65f, 1.0f}};
+    for (const LootItem& l : match_.loot) if (!l.taken) ex.loot.push_back({l.pos, tints[l.type]});
+    for (const Tracer& t : match_.tracers) ex.tracers.push_back({t.a, t.b});
+    const bool playing = match_.phase == Phase::Playing;
+    Vec3 pos = match_.playerPosition(player_);
+    CameraParams cp = camera_.params();
+    renderer_.render(cp, pos, match_.playerYaw(player_), time_, playing && player_.swimming(), &ex);
 
     ui_.begin(width_, height_);
-    controls_.draw(ui_);
-
     // minimapa (canto superior esquerdo)
-    const float R = 64.0f * dp_, cx = 20.0f * dp_ + R, cy = 20.0f * dp_ + R;
+    const float R = 58.0f * dp_, cx = 14.0f * dp_ + R, cy = 14.0f * dp_ + R;
     ui_.disc(cx, cy, R + 3.0f * dp_, Color{0, 0, 0, 0.35f});
     ui_.minimap(cx, cy, R, 0.92f);
     ui_.disc(cx, cy, R, Color{1, 1, 1, 0.8f}, 0.03f);
-    float mx = cx - R + (player_.pos.x / World::kSize + 0.5f) * 2.0f * R;
-    float my = cy - R + (player_.pos.z / World::kSize + 0.5f) * 2.0f * R;
+    float mx = cx - R + (pos.x / World::kSize + 0.5f) * 2.0f * R;
+    float my = cy - R + (pos.z / World::kSize + 0.5f) * 2.0f * R;
+    float yaw = match_.playerYaw(player_);
     ui_.disc(mx, my, 5.0f * dp_, Color{1, 1, 1, 1});
     ui_.disc(mx, my, 5.0f * dp_, Color{0.9f, 0.2f, 0.15f, 1}, 0.45f);
-    ui_.disc(mx + std::sin(player_.yaw) * 9.0f * dp_, my + std::cos(player_.yaw) * 9.0f * dp_, 2.6f * dp_, Color{1, 0.9f, 0.2f, 1});
+    ui_.disc(mx + std::sin(yaw) * 9.0f * dp_, my + std::cos(yaw) * 9.0f * dp_, 2.6f * dp_, Color{1, 0.9f, 0.2f, 1});
+    if (match_.phase != Phase::Playing) {  // rota do aviao no minimapa
+        float px = cx - R + (match_.planePos.x / World::kSize + 0.5f) * 2.0f * R, pz = cy - R + (match_.planePos.z / World::kSize + 0.5f) * 2.0f * R;
+        if (std::hypot(px - cx, pz - cy) < R) ui_.disc(px, pz, 4.0f * dp_, Color{1, 0.8f, 0.1f, 1});
+    }
+    float heading = std::atan2(cp.forward.x, -cp.forward.z);
+    float alt = match_.phase == Phase::Plane ? match_.planePos.y : match_.altitudeAboveGround(world_);
+    Hud::draw(ui_, controls_, match_, player_, pos, heading, fps_, alt);
     ui_.end();
 }
 

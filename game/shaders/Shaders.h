@@ -13,6 +13,10 @@ extern const char* const kSkyVS;
 extern const char* const kSkyFS;
 extern const char* const kWaterVS;
 extern const char* const kWaterFS;
+extern const char* const kSkinVS;   // personagem com ossos
+extern const char* const kSkinFS;
+extern const char* const kLeafVS;   // folhas caindo (particulas)
+extern const char* const kLeafFS;
 
 }  // namespace shaders
 }  // namespace br
