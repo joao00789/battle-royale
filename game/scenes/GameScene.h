@@ -32,7 +32,7 @@ private:
     UiRenderer ui_;
     TouchControls controls_;
     Match match_;
-    float fps_ = 60.0f, camDist_ = 6.5f;
+    float adaptTimer_ = 0.0f, adaptCooldown_ = 8.0f, fps_ = 60.0f, camDist_ = 2.3f, fov_ = 0.9f, shoulder_ = 0.55f, eye_ = 1.55f;
     std::vector<uint8_t> minimap_;
     int minimapSize_ = 0;
     bool worldReady_ = false;

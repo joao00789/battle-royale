@@ -30,6 +30,7 @@ public:
     void upload(const MeshData& data);
     void draw(const InstanceBuffer& instances) const;
     void destroy();
+    GLsizei indexCount() const { return indexCount_; }
 
 private:
     GLuint vao_ = 0, vbo_ = 0, ibo_ = 0;

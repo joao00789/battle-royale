@@ -30,6 +30,7 @@ public:
     float textWidth(const std::string& s, float px) const;
 
 private:
+    void flushText();
     void quad(int mode, float cx, float cy, float r, const Color& c, float ring);
     void glyph(float x, float y, float s, int code, const Color& c);
     static int nextCode(const std::string& s, size_t& i);
@@ -37,6 +38,10 @@ private:
     Shader shader_;
     GLint uScreen_ = -1, uCenter_ = -1, uHalf_ = -1, uMode_ = -1, uColor_ = -1, uRing_ = -1, uAA_ = -1, uTex_ = -1, uExt_ = -1, uRad_ = -1, uUV_ = -1;
     Texture font_;
+    Shader textShader_;
+    GLuint textVao_ = 0, textVbo_ = 0;
+    std::vector<float> glyphs_;   // texto acumulado (12 floats por letra), desenhado de uma vez em flushText()
+    GLint uTextScreen_ = -1, uTextTex_ = -1;
     GLuint vao_ = 0, minimapTex_ = 0;
     float sw_ = 1, sh_ = 1;
 };

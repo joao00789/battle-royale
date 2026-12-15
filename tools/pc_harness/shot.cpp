@@ -1,4 +1,5 @@
 #include "gameplay/Match.h"
+#include "camera/OrbitCamera.h"
 #include "hud/Hud.h"
 #include "input/TouchControls.h"
 #include "renderer/UiRenderer.h"
@@ -210,6 +211,22 @@ int main(int argc, char** argv) {
         frame("hud_plane", Phase::Plane, false, 150);
         frame("hud_edit", Phase::Playing, true, 0);
     }
+    if (getenv("CAM")) {
+        const HouseInfo& h = world.houses()[0];
+        Animator& an = r.character().anim();
+        AnimInput ai; ai.armed = true; an.snap(); for (int i = 0; i < 40; ++i) an.update(1.0f / 30.0f, ai);
+        struct C { const char* n; Vec3 pos; float yaw; float shoulder, dist; };
+        Vec3 inside(h.x, h.y, h.z), outside(h.x + std::sin(h.yaw) * 17.0f, 0, h.z + std::cos(h.yaw) * 17.0f); outside.y = world.groundHeight(outside.x, outside.z);
+        Vec3 door(h.x + std::sin(h.yaw) * 5.0f, h.y, h.z + std::cos(h.yaw) * 5.0f);
+        C cs[] = {{"cam_inside_a", inside, h.yaw + 3.14159f, 0.55f, 3.3f}, {"cam_inside_b", inside, h.yaw + 1.2f, 0.55f, 3.3f}, {"cam_door", door, h.yaw, 0.55f, 3.3f}, {"cam_outside", outside, h.yaw + 3.14159f, 0.55f, 3.3f}};
+        for (const C& c : cs) {
+            OrbitCamera cam; cam.setDistance(2.3f); cam.setFov(0.9f); cam.setShoulder(c.shoulder); cam.setEyeHeight(1.55f); cam.setYaw(c.yaw);
+            for (int i = 0; i < 120; ++i) cam.update(1 / 60.f, world, c.pos, 0.0f, 0.0f);
+            SceneExtras ex;
+            for (int f = 0; f < 2; ++f) r.render(cam.params(), c.pos, c.yaw + 3.14159f, 1.0f, false, &ex);
+            glFinish(); save((outDir + "/" + c.n + ".png").c_str(), W, H);
+        }
+    }
     // benchmark simples (CPU software, so serve para comparar antes/depois)
     {
         CameraParams cam = makeCam(sp - lookDir * 6.5f + Vec3(0, 3.5f, 0), sp + lookDir * 10.0f + Vec3(0, 1.5f, 0));
@@ -217,7 +234,8 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 10; ++i) r.render(cam, pl, 0.0f, 1.0f);
         glFinish();
         auto a1 = std::chrono::steady_clock::now();
-        std::fprintf(stderr, "draw calls aprox: %d\n", r.lastDrawCalls()); std::fprintf(stderr, "render medio (llvmpipe, 1280x720): %.1f ms\n", std::chrono::duration<double, std::milli>(a1 - a0).count() / 10.0);
+        std::fprintf(stderr, "draw calls aprox: %d | triangulos de vegetacao: %lld\n", r.lastDrawCalls(), r.lastTriangles()); for (int c = 0; c < kCategoryCount; ++c) std::fprintf(stderr, "  cat %d: %lld tris\n", c, r.categoryTriangles(c));
+        std::fprintf(stderr, "render medio (llvmpipe, 1280x720): %.1f ms\n", std::chrono::duration<double, std::milli>(a1 - a0).count() / 10.0);
     }
     GLenum err = glGetError();
     std::fprintf(stderr, "glGetError final: 0x%x\n", err);

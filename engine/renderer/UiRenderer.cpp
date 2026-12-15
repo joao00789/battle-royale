@@ -67,6 +67,32 @@ void main() {
     }
 }
 )";
+const char* kTextVS = R"(#version 300 es
+layout(location = 0) in vec4 aRect;   // cx, cy, hx, hy (pixels)
+layout(location = 1) in vec4 aUV;
+layout(location = 2) in vec4 aCol;
+uniform vec2 uScreen;
+out vec2 vUV;
+out vec4 vCol;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1));
+    vUV = mix(aUV.xy, aUV.zw, c);
+    vCol = aCol;
+    vec2 px = aRect.xy + (c * 2.0 - 1.0) * aRect.zw;
+    gl_Position = vec4(px.x / uScreen.x * 2.0 - 1.0, 1.0 - px.y / uScreen.y * 2.0, 0.0, 1.0);
+}
+)";
+const char* kTextFS = R"(#version 300 es
+precision mediump float;
+in vec2 vUV;
+in vec4 vCol;
+uniform sampler2D uTex;
+out vec4 outColor;
+void main() {
+    float a = texture(uTex, vUV).r;
+    outColor = vec4(vCol.rgb, vCol.a * smoothstep(0.30, 0.70, a));
+}
+)";
 }  // namespace
 
 bool UiRenderer::init() {
@@ -77,11 +103,23 @@ bool UiRenderer::init() {
     uRad_ = shader_.uniform("uRad"); uUV_ = shader_.uniform("uUV");
     font_.loadImage("ui_font.png", 1, false);
     glGenVertexArrays(1, &vao_);
+    if (!textShader_.build(kTextVS, kTextFS)) return false;
+    uTextScreen_ = textShader_.uniform("uScreen"); uTextTex_ = textShader_.uniform("uTex");
+    glGenVertexArrays(1, &textVao_); glGenBuffers(1, &textVbo_);
+    glBindVertexArray(textVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, textVbo_);
+    for (int i = 0; i < 3; ++i) {
+        glEnableVertexAttribArray(i); glVertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, 48, (void*)(size_t(i) * 16)); glVertexAttribDivisor(i, 1);
+    }
+    glBindVertexArray(0);
     return true;
 }
 
 void UiRenderer::shutdown() {
-    font_.destroy();
+    font_.destroy(); textShader_.destroy();
+    if (textVbo_) glDeleteBuffers(1, &textVbo_);
+    if (textVao_) glDeleteVertexArrays(1, &textVao_);
+    textVbo_ = textVao_ = 0;
     if (minimapTex_) glDeleteTextures(1, &minimapTex_);
     if (vao_) glDeleteVertexArrays(1, &vao_);
     minimapTex_ = vao_ = 0;
@@ -113,12 +151,14 @@ void UiRenderer::begin(int width, int height) {
 }
 
 void UiRenderer::end() {
+    flushText();
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
 }
 
 void UiRenderer::quad(int mode, float cx, float cy, float r, const Color& c, float ring) {
+    flushText();
     glUniform1i(uMode_, mode);
     glUniform2f(uCenter_, cx, cy);
     glUniform2f(uHalf_, r, r);
@@ -134,6 +174,7 @@ void UiRenderer::chevronDown(float cx, float cy, float r, const Color& c) { quad
 
 void UiRenderer::minimap(float cx, float cy, float r, float alpha) {
     if (!minimapTex_) return;
+    flushText();
     glBindTexture(GL_TEXTURE_2D, minimapTex_);
     quad(3, cx, cy, r, Color{1, 1, 1, alpha}, 0.0f);
 }
@@ -143,6 +184,7 @@ void UiRenderer::minimap(float cx, float cy, float r, float alpha) {
 namespace br {
 
 void UiRenderer::rrect(float x, float y, float w, float h, float radius, const Color& c, float ring) {
+    flushText();
     glUniform1i(uMode_, 4);
     glUniform2f(uCenter_, x + w * 0.5f, y + h * 0.5f);
     glUniform2f(uHalf_, w * 0.5f, h * 0.5f);
@@ -174,20 +216,30 @@ void UiRenderer::glyph(float x, float y, float s, int code, const Color& c) {
     int i = code - hudfont::kFirst;
     const float cell = float(hudfont::kCell), W = float(hudfont::kCols) * cell, H = float((hudfont::kCount + hudfont::kCols - 1) / hudfont::kCols) * cell;
     float u0 = float(i % hudfont::kCols) * cell / W, v0 = float(i / hudfont::kCols) * cell / H;
-    glUniform1i(uMode_, 5);
-    glUniform4f(uUV_, u0, v0, u0 + cell / W, v0 + cell / H);
-    glUniform2f(uCenter_, x - 4.0f * s + cell * s * 0.5f, y - 2.0f * s + cell * s * 0.5f);
-    glUniform2f(uHalf_, cell * s * 0.5f, cell * s * 0.5f);
-    glUniform4f(uColor_, c.r, c.g, c.b, c.a);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glyphs_.insert(glyphs_.end(), {x - 4.0f * s + cell * s * 0.5f, y - 2.0f * s + cell * s * 0.5f, cell * s * 0.5f, cell * s * 0.5f,
+                                   u0, v0, u0 + cell / W, v0 + cell / H, c.r, c.g, c.b, c.a});
+}
+
+void UiRenderer::flushText() {
+    if (glyphs_.empty()) return;
+    textShader_.use();
+    glUniform2f(uTextScreen_, sw_, sh_);
+    glUniform1i(uTextTex_, 0);
+    glActiveTexture(GL_TEXTURE0);
+    font_.bind(0);
+    glBindVertexArray(textVao_);
+    glBindBuffer(GL_ARRAY_BUFFER, textVbo_);
+    glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(glyphs_.size() * sizeof(float)), glyphs_.data(), GL_STREAM_DRAW);
+    glDrawArraysInstanced(GL_TRIANGLE_STRIP, 0, 4, GLsizei(glyphs_.size() / 12));
+    glyphs_.clear();
+    shader_.use();
+    glBindVertexArray(vao_);
 }
 
 void UiRenderer::text(float x, float y, float px, const std::string& str, const Color& c, int align, bool shadow) {
     if (!font_.valid() || str.empty()) return;
     float w = textWidth(str, px);
     float pen = align == 1 ? x - w * 0.5f : (align == 2 ? x - w : x);
-    glActiveTexture(GL_TEXTURE0);
-    font_.bind(0);
     float k = px / 40.0f;
     for (int pass = shadow ? 0 : 1; pass < 2; ++pass) {
         float p = pen, o = pass == 0 ? px * 0.06f + 0.8f : 0.0f;

@@ -24,7 +24,7 @@ bool isDoubleSided(int c) { return c != kRock && c != kHouse; }
 float drawDist(int c, const QualitySettings& q) {
     float s = q.drawDistScale;
     switch (c) {
-        case kTree: return 420.0f * s;
+        case kTree: return std::min(420.0f * s, q.fogEnd * 0.92f);  // alem da neblina a arvore nem aparece
         case kPalm: return 380.0f * s;
         case kRock: return 280.0f * s;
         case kBush: return 170.0f * s;
@@ -61,7 +61,7 @@ bool VegetationRenderer::init(const World& world, Quality q) {
             models_[c][v][0].upload(models::buildModel(c, v, 0));
             bool hasLod = c == kTree || c == kPalm || c == kBush;
             if (hasLod) models_[c][v][1].upload(models::buildModel(c, v, 1));
-            if (c == kTree) models_[c][v][2].upload(models::buildModel(c, v, 2));
+            if (c == kTree) { models_[c][v][2].upload(models::buildModel(c, v, 2)); models_[c][v][3].upload(models::buildModel(c, v, 3)); }
         }
     rebuildBatches();
     return true;
@@ -86,6 +86,10 @@ void VegetationRenderer::rebuildBatches() {
             float keep = float(hashU32(uint32_t(i) * 2654435761u) & 0xFFFFu) / 65535.0f;
             if (keep > qs_.vegetationDensity) continue;
         }
+        if (p.category == kTree) {   // qualidade menor = menos arvores (so as copas mais distantes entre si somem; ainda ha floresta)
+            float keep = float(hashU32(uint32_t(i) * 2246822519u + 7u) & 0xFFFFu) / 65535.0f;
+            if (keep > 0.55f + 0.45f * qs_.vegetationDensity) continue;
+        }
         int cx = std::max(0, std::min(kCells - 1, int((p.pos.x + half) / kCellSize)));
         int cz = std::max(0, std::min(kCells - 1, int((p.pos.z + half) / kCellSize)));
         uint64_t key = (uint64_t(p.category) << 48) | (uint64_t(p.variant) << 40) | (uint64_t(cx) << 20) | uint64_t(cz);
@@ -105,7 +109,7 @@ void VegetationRenderer::rebuildBatches() {
 }
 
 void VegetationRenderer::draw(const CameraParams& cam, const Frustum& frustum) {
-    drawCalls_ = 0;
+    drawCalls_ = 0; tris_ = 0; for (long long& c : catTris_) c = 0;
     for (const Batch& b : batches_) {
         float dx = b.center.x - cam.pos.x, dz = b.center.z - cam.pos.z;
         float dist = std::sqrt(dx * dx + dz * dz);
@@ -117,10 +121,12 @@ void VegetationRenderer::draw(const CameraParams& cam, const Frustum& frustum) {
             if (cull_) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
         }
         int lod = 0;
-        if (b.category == kTree) lod = dist > qs_.treeLodDist * 2.4f ? 2 : (dist > qs_.treeLodDist ? 1 : 0);
+        if (b.category == kTree) lod = dist > qs_.treeLodDist * 2.2f ? 3 : (dist > qs_.treeLodDist * 1.1f ? 2 : (dist > qs_.treeLodDist * 0.26f ? 1 : 0));
         else if (b.category == kPalm) lod = dist > qs_.treeLodDist ? 1 : 0;
         else if (b.category == kBush) lod = dist > qs_.treeLodDist * 0.7f ? 1 : 0;
         models_[b.category][b.variant][lod].draw(b.buf);
+        tris_ += (long long)models_[b.category][b.variant][lod].indexCount() / 3 * b.buf.count();
+        catTris_[b.category] += (long long)models_[b.category][b.variant][lod].indexCount() / 3 * b.buf.count();
         ++drawCalls_;
     }
     if (!cull_) { glEnable(GL_CULL_FACE); cull_ = true; }

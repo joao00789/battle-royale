@@ -39,6 +39,8 @@ public:
     int width() const { return width_; }
     int height() const { return height_; }
     int lastDrawCalls() const { return vegetation_.lastDrawCalls() + terrain_.lastDrawn() + 4; }
+    long long lastTriangles() const { return vegetation_.lastTriangles(); }
+    long long categoryTriangles(int c) const { return vegetation_.categoryTriangles(c); }
     float farZ() const { return qs_.farZ; }
     CharacterRenderer& character() { return character_; }
 

@@ -19,6 +19,8 @@ public:
     void draw(const CameraParams& cam, const Frustum& frustum);
     int lastDrawCalls() const { return drawCalls_; }
     size_t instanceCount() const { return instances_; }
+    long long lastTriangles() const { return tris_; }
+    long long categoryTriangles(int c) const { return catTris_[c]; }
 
 private:
     struct Batch { int category, variant; Vec3 center; InstanceBuffer buf; };
@@ -27,10 +29,11 @@ private:
     const World* world_ = nullptr;
     Quality quality_ = Quality::Medium;
     QualitySettings qs_{};
-    Mesh models_[kCategoryCount][kMaxVariants][3];
+    Mesh models_[kCategoryCount][kMaxVariants][4];
     std::vector<Batch> batches_;
     bool cull_ = true;
     int drawCalls_ = 0;
+    long long tris_ = 0, catTris_[kCategoryCount] = {};
     size_t instances_ = 0;
 };
 

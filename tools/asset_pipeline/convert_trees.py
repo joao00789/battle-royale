@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Converte as arvores GLB (Tronco + Folhas, cores por vertice, sem normais) para o formato compacto .brm do jogo:
 normais calculadas (folhas = "normal de bola" suavizada pela copa), peso de vento por vertice, cor sRGB e 3 LODs
-(LOD1/LOD2 removem folhas e aumentam as que ficam para manter a silhueta). Uso: convert_trees.py <pasta com .glb> <saida>"""
+(LOD1..3 removem folhas e aumentam as que ficam para manter a silhueta). Uso: convert_trees.py <pasta com .glb> <saida>"""
 import sys, struct, os, numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 from glbtools import load, acc
@@ -74,7 +74,7 @@ def convert(name, js, b, out):
         I = np.vstack([TI, remap[tri] + len(TP)])
         return P, N, srgb(C), S, I
 
-    lods = [pack(1.0, 1.0), pack(0.34, 1.40), pack(0.11, 2.05)]
+    lods = [pack(1.0, 1.0), pack(0.26, 1.50), pack(0.09, 2.10), pack(0.025, 3.40)]
     with open(out, 'wb') as f:
         f.write(b'BRM1'); f.write(struct.pack('<I', len(lods)))
         for P, N, C, S, I in lods:

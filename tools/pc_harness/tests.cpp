@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 #include <vector>
+#include "camera/OrbitCamera.h"
 #include "gameplay/Match.h"
 #include "character/Animator.h"
 #include "player/Player.h"
@@ -261,6 +262,33 @@ int main() {
         }
         std::printf("[12] animacao: matrizes finitas=%d, pe esquerdo varia de %.2f a %.2f (modelo: -0.455 em pe)\n", fin, minFoot, maxFoot);
         CHECK(fin && minFoot > -0.52f && maxFoot < -0.2f, "animacao de andar fora do esperado");
+    }
+    // ---- camera: dentro de casas nao atravessa paredes nem passa do teto
+    {
+        int tested = 0, bad = 0, insideCnt = 0, closer = 0;
+        for (const HouseInfo& h : w.houses()) {
+            if (tested >= 24) break;
+            const HouseSpec& sp = kHouses[h.variant];
+            float c = std::cos(h.yaw), s2 = std::sin(h.yaw);
+            Vec3 loc = h.variant == 3 ? Vec3(-3.0f, 0, 3.0f) : Vec3(0.0f, 0, 0.0f);   // dentro da casa
+            Vec3 pos(h.x + c * loc.x + s2 * loc.z, 0, h.z - s2 * loc.x + c * loc.z);
+            pos.y = w.groundHeight(pos.x, pos.z);
+            ++tested;
+            for (int yawi = 0; yawi < 8; ++yawi) {
+                OrbitCamera cam; cam.setDistance(3.3f); cam.setShoulder(0.55f); cam.setEyeHeight(1.55f); cam.setYaw(yawi * 0.785f);
+                for (int i = 0; i < 90; ++i) cam.update(1 / 60.f, w, pos, 0.0f, i < 5 ? 0.2f : 0.0f);
+                CameraParams cp = cam.params();
+                if (cam.insideHouse()) ++insideCnt;
+                if (cam.effectiveDistance() < 3.2f) ++closer;
+                // a posicao da camera deve estar dentro da casa (mesma area do jogador) e abaixo do forro
+                float dx = cp.pos.x - h.x, dz = cp.pos.z - h.z, lx = c * dx - s2 * dz, lz = s2 * dx + c * dz;
+                bool inside = h.variant == 3 ? lhouse::onRoof(lx, lz) : (std::fabs(lx) < sp.hw + 0.3f && std::fabs(lz) < sp.hd + 0.3f);
+                bool below = cp.pos.y < h.y + 3.2f;
+                if (!inside || !below) ++bad;
+            }
+        }
+        std::printf("[13] camera: %d casas x 8 direcoes | considerou dentro: %d | aproximou: %d | camera fora da casa/acima do forro: %d\n", tested, insideCnt, closer, bad);
+        CHECK(bad == 0 && insideCnt > 0, "camera atravessou parede ou teto");
     }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;

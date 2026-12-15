@@ -1,4 +1,5 @@
 #include "scenes/GameScene.h"
+#include <algorithm>
 #include <cmath>
 #include "character/CharacterRenderer.h"
 #include "core/Log.h"
@@ -69,10 +70,31 @@ void GameScene::buildMinimap() {
 void GameScene::update(float dt) {
     time_ += dt;
     if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
+    // qualidade adaptativa: se o FPS fica abaixo de 30 por 4 s seguidos, desce um nivel (nunca sobe sozinha)
+    adaptTimer_ = fps_ < 30.0f ? adaptTimer_ + dt : 0.0f;
+    adaptCooldown_ = std::max(0.0f, adaptCooldown_ - dt);
+    if (adaptTimer_ > 4.0f && adaptCooldown_ <= 0.0f && renderer_.quality() != Quality::Low) {
+        Quality q = renderer_.quality() == Quality::High ? Quality::Medium : Quality::Low;
+        renderer_.setQuality(q);
+        LOGI("FPS baixo (%.0f): qualidade reduzida para %d", fps_, int(q));
+        match_.say(q == Quality::Low ? "Qualidade: Baixa (FPS baixo)" : "Qualidade: Média (FPS baixo)");
+        adaptTimer_ = 0.0f; adaptCooldown_ = 12.0f; fps_ = 45.0f;
+    }
     TouchState in = controls_.consume();
-    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : 6.5f));
-    camDist_ += (wantDist - camDist_) * (1.0f - std::exp(-3.0f * dt));
+    const bool playing = match_.phase == Phase::Playing || match_.phase == Phase::Dead;
+    const bool aimNow = playing && match_.currentWeapon() != kNoWeapon && (in.fire || match_.scoped);
+    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : (aimNow ? 1.7f : 2.3f)));
+    float wantShoulder = playing ? (aimNow ? 0.62f : 0.50f) : 0.0f;
+    float wantEye = !playing ? 1.4f : (player_.swimming() ? 1.3f : (match_.prone ? 0.55f : (match_.crouching ? 1.05f : 1.55f)));
+    float kk = 1.0f - std::exp(-6.0f * dt);
+    camDist_ += (wantDist - camDist_) * kk;
+    shoulder_ += (wantShoulder - shoulder_) * kk;
+    eye_ += (wantEye - eye_) * kk;
+    fov_ += ((playing ? (aimNow ? 0.80f : 0.90f) : 1.0f) - fov_) * kk;
+    camera_.setFov(fov_);
     camera_.setDistance(camDist_);
+    camera_.setShoulder(shoulder_);
+    camera_.setEyeHeight(eye_);
     Vec3 target = match_.phase == Phase::Plane ? match_.planePos : match_.playerPosition(player_);
     camera_.update(dt, world_, target, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
     CameraParams cp = camera_.params();

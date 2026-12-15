@@ -53,7 +53,7 @@ MeshData shadowDisc() {
 
 MeshData buildModel(int category, int variant, int lod) {
     switch (category) {
-        case kTree: { MeshData m; if (loadGlbTree(variant, lod, m)) return m; return broadleafTree(variant % 7, lod); }
+        case kTree: { MeshData m; if (loadGlbTree(variant, lod, m)) return m; return broadleafTree(variant % 7, lod > 0 ? 1 : 0); }
         case kPalm: return palmTree(variant, lod);
         case kRock: return rock(variant);
         case kBush: return bush(variant, lod);
