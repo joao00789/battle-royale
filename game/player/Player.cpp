@@ -36,7 +36,8 @@ bool Player::canStand(const World& w, float nx, float nz, float stepLen) const {
 
 void Player::resolveCollisions(const World& w) {
     for (int iter = 0; iter < 3; ++iter) {
-        for (const CircleCollider& c : w.circles()) {
+        for (int ci : w.nearCircles(pos.x, pos.z)) {
+            const CircleCollider& c = w.circles()[size_t(ci)];
             if (pos.y + kHeight < c.y0 || pos.y > c.y1) continue;
             float dx = pos.x - c.x, dz = pos.z - c.z, rr = c.r + kRadius;
             float d2 = dx * dx + dz * dz;
@@ -47,7 +48,8 @@ void Player::resolveCollisions(const World& w) {
             pos.x += dx / d * push;
             pos.z += dz / d * push;
         }
-        for (const BoxCollider& b : w.boxes()) {
+        for (int bi : w.nearBoxes(pos.x, pos.z)) {
+            const BoxCollider& b = w.boxes()[size_t(bi)];
             if (pos.y + kHeight < b.y0 || pos.y > b.y1) continue;
             float c = std::cos(b.yaw), s = std::sin(b.yaw);
             float dx = pos.x - b.x, dz = pos.z - b.z;

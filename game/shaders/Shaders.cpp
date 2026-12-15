@@ -401,6 +401,7 @@ uniform vec3 uCamPos;
 uniform vec3 uFogColor;
 uniform float uFogStart;
 uniform float uFogEnd;
+uniform vec3 uTint;
 out vec4 outColor;
 void main() {
     vec4 tx = texture(uTex, vUV);
@@ -410,7 +411,7 @@ void main() {
     float mid = smoothstep(-0.38, -0.12, ndl);
     float lit = smoothstep(0.05, 0.22, ndl);
     vec3 light = mix(vec3(0.58, 0.64, 0.88), mix(vec3(0.84, 0.87, 0.95), vec3(1.10, 1.04, 0.92), lit), mid);
-    vec3 col = tx.rgb * light;
+    vec3 col = tx.rgb * uTint * light;
     vec3 V = normalize(uCamPos - vWorld);
     col += pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.10 * vec3(1.0, 0.95, 0.85) * lit;
     float fog = smoothstep(uFogStart, uFogEnd, length(vWorld - uCamPos));

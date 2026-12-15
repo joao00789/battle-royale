@@ -6,6 +6,9 @@
 #include "gameplay/Match.h"
 #include "character/Animator.h"
 #include "player/Player.h"
+#include "core/Assets.h"
+#include "input/TouchControls.h"
+#include <chrono>
 #include "world/World.h"
 #include "world/HouseSpec.h"
 using namespace br;
@@ -289,6 +292,141 @@ int main() {
         }
         std::printf("[13] camera: %d casas x 8 direcoes | considerou dentro: %d | aproximou: %d | camera fora da casa/acima do forro: %d\n", tested, insideCnt, closer, bad);
         CHECK(bad == 0 && insideCnt > 0, "camera atravessou parede ou teto");
+    }
+
+    // ---- bots, dano por regiao, mira assistida, sensibilidade
+    {
+        Match m; m.init(w, true); Player pl; Vec3 sp = w.demoCenter(); sp.y = w.groundHeight(sp.x, sp.z); pl.reset(sp);
+        m.phase = Phase::Playing; m.spawnBots(sp, w); m.botDamageScale = 0.0f; m.botRespawn = false;
+        std::printf("[14] bots criados: %zu vivos=%d (VIVOS no HUD=%d)\n", m.bots.size(), m.botsAlive(), m.alive);
+        CHECK(m.bots.size() == 6 && m.botsAlive() == 6 && m.alive == 7, "criacao de bots");
+        // acha uma linha livre de 22 m ate um ponto aberto
+        Vec3 eye = pl.pos + Vec3(0, 1.6f, 0), spot; bool found = false;
+        for (int i = 0; i < 72 && !found; ++i) {
+            float a = i * 0.0873f; Vec3 p2 = pl.pos + Vec3(std::sin(a) * 22.0f, 0, std::cos(a) * 22.0f);
+            if (!(w.terrainHeight(p2.x, p2.z) > 1.5f && w.waterDistance(p2.x, p2.z, w.terrainHeight(p2.x, p2.z)) > 4.0f)) continue;
+            p2.y = w.groundHeight(p2.x, p2.z);
+            Vec3 hit; Vec3 d = normalize(p2 + Vec3(0, 1.0f, 0) - eye);
+            if (raycastWorld(w, eye, d, length(p2 + Vec3(0, 1.0f, 0) - eye) - 0.3f, hit)) continue;
+            bool near = false; for (const CircleCollider& c : w.circles()) if (std::hypot(c.x - p2.x, c.z - p2.z) < 1.5f) near = true;
+            if (near) continue;
+            spot = p2; found = true;
+        }
+        CHECK(found, "sem linha livre para o teste");
+        auto place = [&](Bot& b) { b.body.reset(spot); b.alive = true; b.health = 100.0f; b.crouch = false; b.state = 0; b.sees = false; };
+        for (size_t i = 1; i < m.bots.size(); ++i) { m.bots[i].body.reset(pl.pos + Vec3(300, 0, 300)); m.bots[i].alive = false; m.bots[i].respawnT = 1e9f; }
+        m.aimAssist = 0.0f; m.weapon[0] = kAwm; m.mag[0] = 5; m.reserve = 100; m.current = 0; m.scoped = true;
+        auto shootAt = [&](const Vec3& target) {
+            Vec3 d = normalize(target - eye);
+            TouchState f; f.fire = true;
+            m.pops.clear(); m.hitMarker = 0; m.hitMarkerHead = 0;
+            for (int i = 0; i < 70 && !m.firedNow; ++i) m.update(1 / 600.f, f, 0, eye, d, eye, pl, w);
+        };
+        Bot& b0 = m.bots[0];
+        place(b0);
+        for (int i = 0; i < 100; ++i) { m.update(1 / 600.f, TouchState(), 0, eye, Vec3(0, 0, -1), eye, pl, w); }   // assenta
+        spot = b0.body.pos;
+        shootAt(spot + Vec3(0, 1.25f, 0));   // peito
+        bool bodyHit = !m.pops.empty() && !m.pops[0].head && m.pops[0].dmg == 95 && std::fabs(b0.health - 5.0f) < 0.5f;
+        std::printf("[14b] AWM no peito: pops=%zu dano=%d (cabeca=%d) vida do bot=%.0f\n", m.pops.size(), m.pops.empty() ? 0 : m.pops[0].dmg, m.pops.empty() ? -1 : int(m.pops[0].head), b0.health);
+        CHECK(bodyHit, "tiro no corpo (amarelo) falhou");
+        int kills0 = m.kills; size_t loot0 = m.loot.size();
+        for (int i = 0; i < 200; ++i) m.update(1 / 100.f, TouchState(), 0, eye, Vec3(0, 0, -1), eye, pl, w);   // espera o disparo seguinte
+        place(b0); spot = b0.body.pos;
+        shootAt(spot + Vec3(0, kBotHeadY, 0));   // cabeca
+        bool headHit = !m.pops.empty() && m.pops[0].head && m.pops[0].dmg == 238 && !b0.alive && m.kills == kills0 + 1 && m.hitKill && m.loot.size() == loot0 + 2;
+        std::printf("[14c] AWM na cabeca: dano=%d cabeca=%d eliminado=%d abates=%d (soltou %zu itens)\n", m.pops.empty() ? 0 : m.pops[0].dmg, m.pops.empty() ? -1 : int(m.pops[0].head), int(!b0.alive), m.kills, m.loot.size() - loot0);
+        CHECK(headHit, "tiro na cabeca (vermelho) falhou");
+        // tiro por cima do ombro do bot nao acerta (so a silhueta conta)
+        for (int i = 0; i < 200; ++i) m.update(1 / 100.f, TouchState(), 0, eye, Vec3(0, 0, -1), eye, pl, w);
+        place(b0); spot = b0.body.pos;
+        shootAt(spot + Vec3(1.2f, 1.25f, 0.0f));
+        CHECK(m.pops.empty() && b0.health == 100.0f, "tiro ao lado acertou");
+        std::printf("[14d] tiro ao lado do corpo: errou=%d\n", int(m.pops.empty() && b0.health == 100.0f));
+
+        // [15] mira assistida: erro de ~2,6 graus; sem assistencia nao acerta, com assistencia o puxao leva ao peito
+        auto sim = [&](float assist, float& finalErr, bool& headBlocked) {
+            Match mm; mm.init(w, true); mm.phase = Phase::Playing; mm.spawnBots(sp, w); mm.botDamageScale = 0.0f; mm.botRespawn = false;
+            for (size_t i = 1; i < mm.bots.size(); ++i) { mm.bots[i].alive = false; mm.bots[i].respawnT = 1e9f; }
+            Bot& b = mm.bots[0]; place(b); b.body.reset(spot);
+            mm.weapon[0] = kRifle; mm.mag[0] = 30; mm.reserve = 200; mm.current = 0; mm.aimAssist = assist;
+            Vec3 chest = spot + Vec3(0, 1.25f, 0), v = chest - eye;
+            float yaw = std::atan2(-v.x, -v.z) + 0.045f, pitch = -std::asin(v.y / length(v));
+            TouchState f; f.fire = true; float dmg0 = b.health; (void)dmg0;
+            for (int i = 0; i < 90; ++i) {
+                Vec3 fw(-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+                b.body.reset(spot);   // bot parado
+                mm.update(1 / 60.f, f, 0, eye, fw, eye, pl, w);
+                if (mm.assistActive) { yaw += mm.assistYaw; pitch += mm.assistPitch; }
+                if (!b.alive) break;
+            }
+            Vec3 fw(-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+            finalErr = std::acos(clampf(dot(fw, normalize(chest - eye)), -1.0f, 1.0f));
+            headBlocked = false;
+            return 100.0f - b.health;
+        };
+        float e0, e1; bool hb;
+        float dmgOff = sim(0.0f, e0, hb), dmgOn = sim(1.0f, e1, hb);
+        std::printf("[15] mira assistida: erro inicial 2.6 graus | desligada: dano %.0f, erro final %.2f graus | ligada: dano %.0f, erro final %.2f graus\n", dmgOff, e0 * 57.2958f, dmgOn, e1 * 57.2958f);
+        CHECK(dmgOff == 0.0f && dmgOn > 0.0f && e1 < 0.02f && e0 > 0.04f, "mira assistida nao puxou ao peito");
+        // nao puxa quando a mira ja esta na cabeca
+        {
+            Match mm; mm.init(w, true); mm.phase = Phase::Playing; mm.spawnBots(sp, w); mm.botRespawn = false;
+            for (size_t i = 1; i < mm.bots.size(); ++i) { mm.bots[i].alive = false; mm.bots[i].respawnT = 1e9f; }
+            place(mm.bots[0]); mm.bots[0].body.reset(spot); mm.weapon[0] = kRifle; mm.mag[0] = 30; mm.current = 0; mm.aimAssist = 1.0f;
+            TouchState f; f.fire = true;
+            mm.update(1 / 60.f, f, 0, eye, normalize(spot + Vec3(0, kBotHeadY, 0) - eye), eye, pl, w);
+            std::printf("[15b] mira ja na cabeca: puxou=%d (esperado 0)\n", int(mm.assistActive));
+            CHECK(!mm.assistActive, "puxou mesmo com a mira na cabeca");
+        }
+    }
+    {   // [16] IA dos bots: eles encontram o jogador parado, atiram, o jogador morre e renasce; custo de CPU
+        Match m; m.init(w, true); Player pl; Vec3 sp = w.demoCenter(); sp.y = w.groundHeight(sp.x, sp.z); pl.reset(sp);
+        m.phase = Phase::Playing; m.spawnBots(sp, w);
+        int tracers = 0, shotsAtPlayer = 0; float minD = 1e9f; bool fin = true; float h0 = m.health; bool died = false; float tDeath = 0;
+        auto t0 = std::chrono::steady_clock::now();
+        const int frames = 60 * 90;
+        for (int i = 0; i < frames; ++i) {
+            TouchState n; if (m.phase == Phase::Dead && m.deadTime() > 1.5f) n.jump = true;
+            size_t tr0 = m.tracers.size();
+            m.update(1 / 60.f, n, 0, pl.pos + Vec3(0, 1.6f, 0), Vec3(0, 0, -1), pl.pos + Vec3(0, 1.4f, 0), pl, w);
+            if (m.tracers.size() > tr0) tracers += int(m.tracers.size() - tr0);
+            if (m.health < h0 - 0.01f) ++shotsAtPlayer;
+            h0 = m.health;
+            if (m.phase == Phase::Dead && !died) { died = true; tDeath = i / 60.0f; }
+            for (const Bot& b : m.bots) { if (!std::isfinite(b.body.pos.x) || !std::isfinite(b.body.pos.y)) fin = false; if (b.alive) minD = std::fmin(minD, std::hypot(b.body.pos.x - pl.pos.x, b.body.pos.z - pl.pos.z)); }
+        }
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / frames;
+        std::printf("[16] bots 90 s: tiros dos bots (tracos)=%d | vezes que feriram o jogador=%d | menor distancia=%.1f m | jogador morreu=%d (aos %.0f s) e renasceu=%d | CPU Match.update (6 bots) %.3f ms/quadro\n", tracers, shotsAtPlayer, minD, int(died), tDeath, int(m.phase == Phase::Playing), ms);
+        CHECK(fin && tracers > 5 && shotsAtPlayer > 0 && minD < 40.0f, "bots nao se engajaram");
+        CHECK(!died || m.phase == Phase::Playing, "renascer falhou");
+    }
+    {   // [17] ajustes: sensibilidade 0-200 por mira, mira assistida, persistencia
+        assets::setWritableDir("/tmp/br_test_settings");
+        std::system("mkdir -p /tmp/br_test_settings && rm -f /tmp/br_test_settings/settings.txt");
+        TouchControls tc; tc.setScreen(1280, 720, 1.6f);
+        tc.onDown(1, tc.cx(kBtnSettings), tc.cy(kBtnSettings)); tc.onUp(1);
+        bool opened = tc.settingsOpen();
+        TouchState idle = tc.consume();
+        const auto& rows = tc.settingsRows();
+        tc.onDown(2, rows[0].tx0 + (rows[0].tx1 - rows[0].tx0) * 0.75f, rows[0].ty);   // geral -> 150
+        int v150 = tc.rowValue(0);
+        tc.onMove(2, rows[0].tx1 + 80.0f, rows[0].ty); int vMax = tc.rowValue(0);
+        tc.onMove(2, rows[0].tx0 - 80.0f, rows[0].ty); int vMin = tc.rowValue(0); tc.onUp(2);
+        tc.onDown(3, rows[4].tx0 + (rows[4].tx1 - rows[4].tx0) * 0.30f, rows[4].ty); tc.onUp(3);   // AWM -> 60
+        int awm = tc.rowValue(4);
+        tc.onDown(4, rows[5].plusX, rows[5].ty); tc.onUp(4);                      // olhadinha +5
+        int peek = tc.rowValue(5);
+        tc.onDown(5, rows[6].tx0 + (rows[6].tx1 - rows[6].tx0) * 0.4f, rows[6].ty); tc.onUp(5);   // mira assistida -> 40
+        int assist = tc.rowValue(6);
+        const auto& pb = tc.panelButtons();
+        tc.onDown(6, pb[0].x + 5, pb[0].y + 5); tc.onUp(6);   // salvar e fechar
+        bool closed = !tc.settingsOpen();
+        TouchControls tc2; tc2.setScreen(1280, 720, 1.6f); tc2.loadLayout();
+        std::printf("[17] ajustes: abriu=%d (jogo recebe entrada vazia=%d) | geral 150=%d, maximo=%d, minimo=%d | AWM=%d olhadinha=%d assistida=%d | fechou=%d | recarregado do arquivo: geral=%d AWM=%d olhadinha=%d assistida=%d\n",
+                    int(opened), int(idle.moveX == 0 && !idle.fire), v150, vMax, vMin, awm, peek, assist, int(closed), tc2.settings().sens[0], tc2.settings().sens[4], tc2.settings().sens[5], tc2.settings().aimAssist);
+        CHECK(opened && v150 == 150 && vMax == 200 && vMin == 0 && awm >= 58 && awm <= 62 && peek == 105 && assist >= 38 && assist <= 42 && closed, "tela de ajustes");
+        CHECK(tc2.settings().sens[4] == awm && tc2.settings().sens[5] == peek && tc2.settings().aimAssist == assist && tc2.settings().sens[0] == 0, "persistencia dos ajustes");
     }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;

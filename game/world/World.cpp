@@ -384,6 +384,33 @@ void World::generate(uint32_t seed, const VegetationConfig& cfg) {
     placeDemoArea(*this, demoCenter_, WaterBodies::get().lakes()[0].x, WaterBodies::get().lakes()[0].z, seed);
     scatterVegetation(*this, seed);
     buildCasterGrid();  // a partir daqui a cor do chao ja considera sombras de objetos
+    buildColliderGrid();
+}
+
+namespace {
+constexpr float kColCell = 16.0f;
+constexpr int kColN = int(kWorldSize / kColCell) + 2;
+int colIndex(float v) { return int(std::floor((v + kWorldSize * 0.5f) / kColCell)); }
+}  // namespace
+
+void World::buildColliderGrid() {
+    cellCircles_.assign(size_t(kColN) * kColN, {});
+    cellBoxes_.assign(size_t(kColN) * kColN, {});
+    auto reg = [&](std::vector<std::vector<int>>& g, float x, float z, float r, int id) {
+        r += 1.0f;
+        int i0 = std::max(0, colIndex(x - r)), i1 = std::min(kColN - 1, colIndex(x + r));
+        int j0 = std::max(0, colIndex(z - r)), j1 = std::min(kColN - 1, colIndex(z + r));
+        for (int j = j0; j <= j1; ++j) for (int i = i0; i <= i1; ++i) g[size_t(j) * kColN + i].push_back(id);
+    };
+    for (size_t i = 0; i < circles_.size(); ++i) reg(cellCircles_, circles_[i].x, circles_[i].z, circles_[i].r, int(i));
+    for (size_t i = 0; i < boxes_.size(); ++i) reg(cellBoxes_, boxes_[i].x, boxes_[i].z, std::sqrt(boxes_[i].hx * boxes_[i].hx + boxes_[i].hz * boxes_[i].hz), int(i));
+}
+
+const std::vector<int>& World::cellList(const std::vector<std::vector<int>>& g, float x, float z) const {
+    static const std::vector<int> kEmpty;
+    int i = colIndex(x), j = colIndex(z);
+    if (i < 0 || j < 0 || i >= kColN || j >= kColN || g.empty()) return kEmpty;
+    return g[size_t(j) * kColN + i];
 }
 
 }  // namespace br

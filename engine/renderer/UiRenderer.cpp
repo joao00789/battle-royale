@@ -216,8 +216,10 @@ void UiRenderer::glyph(float x, float y, float s, int code, const Color& c) {
     int i = code - hudfont::kFirst;
     const float cell = float(hudfont::kCell), W = float(hudfont::kCols) * cell, H = float((hudfont::kCount + hudfont::kCols - 1) / hudfont::kCols) * cell;
     float u0 = float(i % hudfont::kCols) * cell / W, v0 = float(i / hudfont::kCols) * cell / H;
-    glyphs_.insert(glyphs_.end(), {x - 4.0f * s + cell * s * 0.5f, y - 2.0f * s + cell * s * 0.5f, cell * s * 0.5f, cell * s * 0.5f,
-                                   u0, v0, u0 + cell / W, v0 + cell / H, c.r, c.g, c.b, c.a});
+    // recorta 1,5 texel de cada lado da celula (quadro e UV juntos, sem esticar): evita que a celula vizinha do atlas "vaze" nas letras pequenas
+    const float in = 1.5f, k = 1.0f - 2.0f * in / cell;
+    glyphs_.insert(glyphs_.end(), {x - 4.0f * s + cell * s * 0.5f, y - 2.0f * s + cell * s * 0.5f, cell * s * 0.5f * k, cell * s * 0.5f * k,
+                                   u0 + in / W, v0 + in / H, u0 + (cell - in) / W, v0 + (cell - in) / H, c.r, c.g, c.b, c.a});
 }
 
 void UiRenderer::flushText() {

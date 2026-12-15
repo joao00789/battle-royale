@@ -10,16 +10,37 @@
 namespace br {
 
 enum class Phase { Plane, Freefall, Parachute, Playing, Dead };
-enum ItemType { kItemPistol = 0, kItemRifle, kItemSmg, kItemAmmo, kItemMedkit, kItemArmor, kItemTypeCount };
-enum WeaponId { kNoWeapon = -1, kPistol = 0, kRifle = 1, kSmg = 2 };
+enum ItemType { kItemPistol = 0, kItemRifle, kItemSmg, kItemAwm, kItemAmmo, kItemMedkit, kItemArmor, kItemTypeCount };
+enum WeaponId { kNoWeapon = -1, kPistol = 0, kRifle = 1, kSmg = 2, kAwm = 3, kWeaponCount = 4 };   // mesma ordem de ItemType
 
-struct WeaponDef { const char* name; int mag; float damage; float rate; float spread; float range; };
-extern const WeaponDef kWeaponDefs[3];
+struct WeaponDef { const char* name; int mag; float damage; float rate; float spread; float range; float headMul; };
+extern const WeaponDef kWeaponDefs[kWeaponCount];
+
+// Miras: ponto vermelho (leve aproximacao), 2x, 4x e a luneta da AWM (8x). Cada uma tem sensibilidade propria.
+enum ScopeType { kScopeNone = 0, kScopeRedDot, kScope2x, kScope4x, kScopeAwm, kScopeCount };
+extern const float kScopeMag[kScopeCount];
+extern const char* const kScopeNames[kScopeCount];
+
+// Zonas de acerto do corpo dos bots (metros): cabeca = esfera, corpo = cilindro vertical.
+constexpr float kBotHeadR = 0.17f, kBotBodyR = 0.32f, kBotHeadY = 1.66f, kBotHeadYCrouch = 1.20f;
 extern const char* const kItemNames[kItemTypeCount];
 
 struct LootItem { Vec3 pos; int type; bool taken; };
 struct Tracer { Vec3 a, b; float life; };
 struct FeedLine { std::string text; float life; };
+struct DamagePop { Vec3 pos; int dmg; bool head; float life; float dx; };   // numero de dano: cabeca = vermelho, corpo = amarelo
+
+// Bot de treino: anda, procura o jogador, mira, atira em rajadas, recarrega, se abaixa, morre (solta a arma) e renasce.
+struct Bot {
+    Player body;
+    Animator anim;
+    int id = 0, weapon = kRifle, mag = 30, burstLeft = 0, state = 0;   // state: 0 passeia, 1 combate, 2 procura
+    bool alive = false, sees = false, crouch = false;
+    float health = 100.0f, deadT = 0, respawnT = 0, seeT = 0, losT = 0, alertT = 0, fireCd = 0, pauseT = 0, reloadT = -1.0f;
+    float strafeDir = 1.0f, strafeT = 0, crouchT = 0, goalT = 0, stuckT = 0, speed = 0, hurtT = 0, aimHold = 0, jumpT = 0;
+    Vec3 goal, lastSeen, stuckRef, muzzleWorld;
+    float headY() const { return crouch ? kBotHeadYCrouch : kBotHeadY; }
+};
 
 // Raio contra terreno, arvores/pedras (cilindros) e paredes de casas (caixas). Devolve true se bateu; hit = ponto de impacto.
 bool raycastWorld(const World& w, const Vec3& origin, const Vec3& dir, float maxDist, Vec3& hit);
@@ -28,7 +49,8 @@ bool raycastWorld(const World& w, const Vec3& origin, const Vec3& dir, float max
 // itens no chao (3 por casa), vida/colete/kits. Testavel sem tela.
 class Match {
 public:
-    void init(const World& world);
+    // testLoadout: comeca com Fuzil + AWM e municao (para testar tiro e miras); false = so a pistola (regra normal)
+    void init(const World& world, bool testLoadout = true);
     // camYaw/camForward/camPos: camera atual (a mira e o centro da tela). muzzle: ponta do cano em coordenadas do mundo.
     void update(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
 
@@ -41,6 +63,7 @@ public:
     float health = 100.0f, armor = 0.0f, damageFlash = 0.0f, hitMarker = 0.0f;
     int kills = 0, alive = 1, medkits = 1;
     int weapon[2] = {kPistol, kNoWeapon}, mag[2] = {12, 0}, current = 0, reserve = 36;
+    int scopeSel = 0;   // 0 ponto vermelho, 1 = 2x, 2 = 4x (a AWM sempre usa a propria luneta)
     bool crouching = false, prone = false, scoped = false;
     int stance = 0;   // 0 em pe, 1 agachado, 2 deitado (a troca passa por todos os niveis)
     std::vector<LootItem> loot;
@@ -50,6 +73,24 @@ public:
     bool firedNow = false, reloadNow = false;
     float planeProgress() const;  // 0..1 ao longo da rota
 
+    // ---- bots / combate
+    std::vector<Bot> bots;
+    std::vector<DamagePop> pops;
+    bool botsEnabled = true, botRespawn = true, botsFrozen = false;   // botsFrozen: bots parados (so animacao) - para testes/capturas
+    float botDamageScale = 0.22f;      // dano dos bots = dano da arma x isto (dificuldade)
+    float hitMarkerHead = 0.0f;        // > 0: ultimo acerto foi na cabeca (mesmo tempo de hitMarker)
+    bool hitKill = false;              // o ultimo acerto eliminou o bot
+    float hurtHeading = 0.0f, hurtT = 0.0f;   // direcao (0 = norte, + leste) de quem atirou em voce
+    float aimAssist = 0.7f;            // 0..1 (ajuste do jogador)
+    float assistYaw = 0.0f, assistPitch = 0.0f;   // puxao da mira neste quadro (rad): somar ao yaw/pitch da camera
+    bool assistActive = false;
+    void spawnBots(const Vec3& around, const World& world, int count = 6);
+    int botsAlive() const;
+    int activeScope() const;           // kScopeNone se nao estiver mirando
+    bool sniper() const { return currentWeapon() == kAwm; }
+    float deadTime() const { return deadT_; }
+    float playerTop() const { return prone ? 0.6f : (crouching ? 1.3f : 1.8f); }
+
     int currentWeapon() const { return weapon[current]; }
     bool reloading() const { return reloadT_ >= 0.0f; }
     float altitudeAboveGround(const World& w) const;
@@ -57,13 +98,21 @@ public:
     AnimInput animInput(const Player& p) const;
     float playerYaw(const Player& p) const { return phase == Phase::Playing || phase == Phase::Dead ? p.yaw : airYaw; }
     void say(const std::string& s) { feed.push_back({s, 4.5f}); if (feed.size() > 4) feed.erase(feed.begin()); }
-    void takeDamage(float d);
+    void takeDamage(float d, int attacker = -1);
 
 private:
     void leavePlane(const Vec3& camForward);
+    void updateBots(float dt, Player& player, const World& world);
+    void botShoot(Bot& b, const Vec3& eye, const Vec3& chest, float dist, Player& player, const World& world);
+    void respawnBot(Bot& b, const Vec3& around, const World& world, float minD, float maxD);
+    void respawnPlayer(Player& player, const World& world);
+    bool computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& world);
+    bool shootBots(const Vec3& origin, const Vec3& dir, float range, float wallDist, const WeaponDef& wd, Vec3& endPoint);
+    bool validSpot(const World& world, float x, float z) const;
     void playing(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
     Vec3 planeStart_, planeEnd_;
     int stanceGoal_ = 0; float stanceTimer_ = 0.0f;
+    float fireHeldT_ = 0.0f, deadT_ = 0.0f;
     float planeT_ = 0.0f, cooldown_ = 0.0f, reloadT_ = -1.0f, aimTimer_ = 0.0f, freefallT_ = 0.0f, speed_ = 0.0f, vy_ = 0.0f;
     bool grounded_ = true, swimming_ = false;
     Vec3 lastPos_;

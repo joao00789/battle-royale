@@ -22,6 +22,9 @@ const HudButtonCfg kDefault[kBtnCount] = {
     {0.410f, 0.90f, 24.0f},  // arma 1
     {0.500f, 0.90f, 24.0f},  // arma 2
     {0.955f, 0.08f, 17.0f},  // editar HUD (fixo)
+    {0.800f, 0.28f, 22.0f},  // olhadinha
+    {0.690f, 0.50f, 20.0f},  // trocar mira
+    {0.905f, 0.08f, 17.0f},  // ajustes
 };
 }  // namespace
 
@@ -41,6 +44,7 @@ bool TouchControls::saveLayout() const {
 }
 
 bool TouchControls::loadLayout() {
+    settings_.load();
     FILE* f = std::fopen(assets::writablePath("hud_layout.txt").c_str(), "r");
     if (!f) return false;
     int i; float fx, fy, sz;
@@ -58,6 +62,46 @@ void TouchControls::layoutEditRects() {
     for (int i = 0; i < 4; ++i) { editRects_.push_back({x, y, bw, bh, labels[i], i}); x += bw + gap; }
 }
 
+void TouchControls::layoutSettings() {
+    rows_.clear(); panelBtns_.clear();
+    const float d = dp_;
+    panelX_ = float(w_) * 0.05f; panelY_ = float(h_) * 0.06f; panelW_ = float(w_) * 0.90f; panelH_ = float(h_) * 0.88f;
+    const float pad = 14.0f * d, topY = panelY_ + 46.0f * d, footH = 46.0f * d;
+    const float rowsH = panelH_ - 46.0f * d - footH - 6.0f * d;
+    const float rowH = rowsH / 4.0f, colW = (panelW_ - 3.0f * pad) * 0.5f;
+    static const char* labels[7] = {"Geral", "Ponto vermelho", "Mira 2x", "Mira 4x", "AWM (sniper)", "Olhadinha", "Mira assistida"};
+    for (int i = 0; i < 7; ++i) {
+        int col = i < 4 ? 0 : 1, r = i < 4 ? i : i - 4;
+        float cx0 = panelX_ + pad + col * (colW + pad), cy0 = topY + r * rowH;
+        SettingsRow row;
+        row.index = i; row.label = labels[i]; row.maxv = i == 6 ? GameSettings::kMaxAssist : GameSettings::kMaxSens;
+        row.lx = cx0 + 4.0f * d; row.ly = cy0 + 4.0f * d; row.vx = cx0 + colW - 4.0f * d;
+        row.bs = 30.0f * d; row.ty = cy0 + rowH * 0.66f;
+        row.minusX = cx0 + 4.0f * d + row.bs * 0.5f; row.plusX = cx0 + colW - 4.0f * d - row.bs * 0.5f;
+        row.tx0 = row.minusX + row.bs * 0.5f + 10.0f * d; row.tx1 = row.plusX - row.bs * 0.5f - 10.0f * d;
+        row.top = cy0; row.bottom = cy0 + rowH;
+        rows_.push_back(row);
+    }
+    float bw = 150.0f * d, bh = 34.0f * d, by = panelY_ + panelH_ - footH + 4.0f * d;
+    float bx = panelX_ + panelW_ - pad - bw;
+    panelBtns_.push_back({bx, by, bw, bh, "Salvar e fechar", 1});
+    panelBtns_.push_back({bx - bw - 10.0f * d, by, bw, bh, "Restaurar", 0});
+}
+
+int TouchControls::rowValue(int row) const { return row == 6 ? settings_.aimAssist : settings_.sens[row]; }
+
+void TouchControls::setRowValue(int row, int v) {
+    if (row < 0 || row > 6) return;
+    if (row == 6) settings_.aimAssist = std::min(std::max(v, 0), GameSettings::kMaxAssist);
+    else settings_.sens[row] = std::min(std::max(v, 0), GameSettings::kMaxSens);
+}
+
+void TouchControls::sliderFromX(int row, float x) {
+    const SettingsRow& r = rows_[size_t(row)];
+    float t = clampf((x - r.tx0) / std::max(1.0f, r.tx1 - r.tx0), 0.0f, 1.0f);
+    setRowValue(row, int(t * float(r.maxv) + 0.5f));
+}
+
 void TouchControls::setScreen(int width, int height, float dp) {
     w_ = width; h_ = height; dp_ = dp;
     joyR_ = 62.0f * dp;
@@ -65,6 +109,7 @@ void TouchControls::setScreen(int width, int height, float dp) {
     homeY_ = float(h_) - 28.0f * dp - joyR_;
     if (!joyActive_) { baseX_ = knobX_ = homeX_; baseY_ = knobY_ = homeY_; }
     layoutEditRects();
+    layoutSettings();
 }
 
 TouchControls::Pointer* TouchControls::find(int id) {
@@ -97,6 +142,7 @@ void TouchControls::press(int b) {
         case kBtnScope: qScope_ = true; break;
         case kBtnPickup: qPickup_ = true; break;
         case kBtnHeal: qHeal_ = true; break;
+        case kBtnScopeSel: qScopeSel_ = true; break;
         case kBtnSlot1: qSlot_ = 0; break;
         case kBtnSlot2: qSlot_ = 1; break;
         default: break;
@@ -107,7 +153,26 @@ void TouchControls::onDown(int id, float x, float y) {
     Pointer* p = alloc(id);
     if (!p) return;
     p->lastX = x; p->lastY = y;
+    if (settingsOpen_) {   // tela de ajustes: so ela recebe toques
+        for (const EditRect& r : panelBtns_)
+            if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
+                if (r.action == 0) settings_.reset();
+                else { settings_.save(); settingsOpen_ = false; }
+                p->role = Role::None; return;
+            }
+        for (const SettingsRow& r : rows_) {
+            if (y < r.top || y > r.bottom) continue;
+            if (std::hypot(x - r.minusX, y - r.ty) < r.bs * 0.7f) { setRowValue(r.index, rowValue(r.index) - 5); p->role = Role::None; return; }
+            if (std::hypot(x - r.plusX, y - r.ty) < r.bs * 0.7f) { setRowValue(r.index, rowValue(r.index) + 5); p->role = Role::None; return; }
+            if (x >= r.tx0 - 14.0f * dp_ && x <= r.tx1 + 14.0f * dp_ && std::fabs(y - r.ty) < 22.0f * dp_) {
+                p->role = Role::Slider; p->btn = r.index; sliderFromX(r.index, x); return;
+            }
+        }
+        p->role = Role::None;
+        return;
+    }
     int b = hitButton(x, y);
+    if (b == kBtnSettings && !editing_) { settingsOpen_ = true; p->role = Role::None; cancelAll(); return; }
     if (editing_) {
         for (const EditRect& r : editRects_)
             if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
@@ -151,10 +216,12 @@ void TouchControls::onMove(int id, float x, float y) {
         float vx = dx * k / joyR_, vy = -dy * k / joyR_;
         if (std::sqrt(vx * vx + vy * vy) < 0.1f) { vx = vy = 0; }
         joyVX_ = vx; joyVY_ = vy;
-    } else if (p->role == Role::Look || (p->role == Role::Button && (p->btn == kBtnFire || p->btn == kBtnFire2))) {
+    } else if (p->role == Role::Look || (p->role == Role::Button && (p->btn == kBtnFire || p->btn == kBtnFire2 || p->btn == kBtnPeek))) {
         // como no Free Fire: arrastar o dedo que esta no botao de tiro tambem gira a camera (mira enquanto atira)
         lookDX_ += x - p->lastX;
         lookDY_ += y - p->lastY;
+    } else if (p->role == Role::Slider && p->btn >= 0) {
+        sliderFromX(p->btn, x);
     } else if (p->role == Role::EditDrag && p->btn >= 0) {
         cfg_[p->btn].fx = clampf((x - p->offX) / float(w_), 0.03f, 0.97f);
         cfg_[p->btn].fy = clampf((y - p->offY) / float(h_), 0.05f, 0.95f);
@@ -183,14 +250,16 @@ void TouchControls::cancelAll() {
 
 TouchState TouchControls::consume() {
     TouchState s;
-    if (!editing_) {
+    if (!editing_ && !settingsOpen_) {
         s.moveX = joyVX_; s.moveY = joyVY_;
         s.lookDX = lookDX_; s.lookDY = lookDY_;
         s.jump = qJump_; s.jumpHeld = held_[kBtnJump];
         s.fire = held_[kBtnFire] || held_[kBtnFire2];
+        s.peek = held_[kBtnPeek]; s.scopeSel = qScopeSel_;
         s.crouch = qCrouch_; s.prone = qProne_; s.reload = qReload_; s.scope = qScope_; s.pickup = qPickup_; s.heal = qHeal_; s.slot = qSlot_;
     }
     lookDX_ = lookDY_ = 0;
+    qScopeSel_ = false;
     qJump_ = qCrouch_ = qProne_ = qReload_ = qScope_ = qPickup_ = qHeal_ = false;
     qSlot_ = -1;
     return s;

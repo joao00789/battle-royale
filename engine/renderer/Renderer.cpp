@@ -205,6 +205,16 @@ void Renderer::render(const CameraParams& camIn, const Vec3& playerPos, float pl
             playerMesh_.draw(playerInst_);
         }
     }
+    if (ex && character_.loaded()) {
+        for (const SceneExtras::Bot& b : ex->bots) {
+            float dx = b.pos.x - cam.pos.x, dz = b.pos.z - cam.pos.z;
+            if (dx * dx + dz * dz > 170.0f * 170.0f) continue;
+            Mat4 cm = CharacterRenderer::modelMatrix(b.pos, b.yaw);
+            character_.draw(*b.anim, viewProj, cm, kLightDir, cam.pos, fog, qs_.fogEnd * 0.38f, qs_.fogEnd, b.tint);
+            prop_.use();
+            character_.drawWeapon(*b.anim, cm, playerInst_);
+        }
+    }
     if (ex) {
         prop_.use();
         glDisable(GL_CULL_FACE);
@@ -257,16 +267,24 @@ void Renderer::render(const CameraParams& camIn, const Vec3& playerPos, float pl
     water_.draw(viewProj, cam, time, kLightDir, fog, qs_.fogEnd * 0.38f, qs_.fogEnd);
 
     // sombra circular sob o jogador (nao quando nada: o chao esta no fundo da agua)
-    if (swimming || !showPlayer || (ex && ex->canopy > 0.0f)) return;
+    const bool playerShadow = !(swimming || !showPlayer || (ex && ex->canopy > 0.0f));
+    if (!playerShadow && (!ex || ex->bots.empty())) return;
     prop_.use();
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
     glUniform1f(pu_.alpha, 0.32f);
-    float gy = world_->groundHeight(playerPos.x, playerPos.z, playerPos.y);
-    shadowInst_.uploadOne(makeInstance(Mat4::translate(Vec3(playerPos.x, gy + 0.08f, playerPos.z))));
-    shadowMesh_.draw(shadowInst_);
+    if (playerShadow) {
+        float gy = world_->groundHeight(playerPos.x, playerPos.z, playerPos.y);
+        shadowInst_.uploadOne(makeInstance(Mat4::translate(Vec3(playerPos.x, gy + 0.08f, playerPos.z))));
+        shadowMesh_.draw(shadowInst_);
+    }
+    if (ex) for (const SceneExtras::Bot& b : ex->bots) {
+        float gy = world_->groundHeight(b.pos.x, b.pos.z, b.pos.y);
+        shadowInst_.uploadOne(makeInstance(Mat4::translate(Vec3(b.pos.x, gy + 0.08f, b.pos.z))));
+        shadowMesh_.draw(shadowInst_);
+    }
     glUniform1f(pu_.alpha, 1.0f);
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);

@@ -1,6 +1,7 @@
 #include "gameplay/Match.h"
 #include "camera/OrbitCamera.h"
 #include "hud/Hud.h"
+#include "scenes/GameScene.h"
 #include "input/TouchControls.h"
 #include "renderer/UiRenderer.h"
 #include "character/Animator.h"
@@ -226,6 +227,41 @@ int main(int argc, char** argv) {
             for (int f = 0; f < 2; ++f) r.render(cam.params(), c.pos, c.yaw + 3.14159f, 1.0f, false, &ex);
             glFinish(); save((outDir + "/" + c.n + ".png").c_str(), W, H);
         }
+    }
+    if (getenv("SCENE")) {   // cena completa (GameScene): bots, dano, miras, ajustes
+        GameScene gs; gs.init(); gs.resize(W, H, 1.6f);
+        Match& m = gs.match(); Player& pl = gs.player(); OrbitCamera& cam = gs.camera(); World& wd = gs.world();
+        Vec3 sp = wd.demoCenter(); sp.y = wd.groundHeight(sp.x, sp.z);
+        pl.reset(sp); m.phase = Phase::Playing; m.spawnBots(sp, wd); m.botsFrozen = true; m.botRespawn = false; m.botDamageScale = 0.0f;
+        // bots em fila a frente do jogador (olhando para ele), a 12, 22 e 40 m
+        float aim = -1.5707963f;  // yaw da camera olhando para +x
+        auto face = [&](float yaw) { cam.setYaw(yaw); cam.setPitch(0.12f); };
+        face(aim);
+        Vec3 fwd(-std::sin(aim), 0, -std::cos(aim)), rgt(std::cos(aim), 0, -std::sin(aim));
+        float dd[6] = {13.0f, 24.0f, 40.0f, 30.0f, 55.0f, 18.0f}, ss[6] = {0.0f, 2.5f, -3.0f, -9.0f, 7.0f, 6.5f};
+        for (size_t i = 0; i < m.bots.size(); ++i) {
+            Vec3 p = sp + fwd * dd[i] + rgt * ss[i]; p.y = wd.groundHeight(p.x, p.z);
+            m.bots[i].body.reset(p); m.bots[i].body.yaw = std::atan2(sp.x - p.x, sp.z - p.z); m.bots[i].alive = true; m.bots[i].health = i == 0 ? 55.0f : 100.0f;
+            m.bots[i].crouch = i == 1;
+        }
+        auto run = [&](int frames) { for (int i = 0; i < frames; ++i) gs.update(1.0f / 60.0f); };
+        auto snap = [&](const char* name) { for (int f = 0; f < 2; ++f) gs.render(); glFinish(); save((outDir + "/" + name + ".png").c_str(), W, H); };
+        run(60);
+        Bot& b0 = m.bots[0];
+        m.pops.push_back({b0.body.pos + Vec3(0.0f, 1.66f, 0), 56, true, 0.9f, 0.0f});
+        m.pops.push_back({b0.body.pos + Vec3(0.2f, 1.2f, 0), 28, false, 0.7f, 0.3f});
+        m.pops.push_back({m.bots[1].body.pos + Vec3(0.0f, 0.9f, 0), 19, false, 0.5f, -0.2f});
+        m.hitMarker = 0.9f; m.hitMarkerHead = 0.9f;
+        m.hurtT = 1.0f; m.hurtHeading = 2.2f;
+        snap("sc_bots");
+        m.pops.clear(); m.hitMarker = 0; m.hitMarkerHead = 0; m.hurtT = 0;
+        m.scoped = true; m.scopeSel = 0; run(90); snap("sc_reddot");
+        m.scopeSel = 1; run(90); snap("sc_2x");
+        m.scopeSel = 2; run(90); snap("sc_4x");
+        m.current = 1; run(90); snap("sc_awm");
+        m.scoped = false; m.current = 0; run(60);
+        gs.controls().openSettings(); run(2); snap("sc_settings");
+        gs.controls().onDown(1, 1.0f, 1.0f); gs.controls().onUp(1);
     }
     // benchmark simples (CPU software, so serve para comparar antes/depois)
     {

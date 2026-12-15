@@ -30,7 +30,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     bool armed = m.currentWeapon() != kNoWeapon;
     tc.setVisible(kBtnFire, play && armed);
     tc.setVisible(kBtnFire2, play && armed);
-    tc.setVisible(kBtnJump, m.phase != Phase::Dead && m.phase != Phase::Parachute);
+    tc.setVisible(kBtnJump, (m.phase != Phase::Dead || m.deadTime() > 1.2f) && m.phase != Phase::Parachute);
     tc.setVisible(kBtnCrouch, play);
     tc.setVisible(kBtnProne, play);
     tc.setVisible(kBtnReload, play && armed);
@@ -40,9 +40,12 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     tc.setVisible(kBtnSlot1, play);
     tc.setVisible(kBtnSlot2, play);
     tc.setVisible(kBtnEdit, true);
+    tc.setVisible(kBtnPeek, play);
+    tc.setVisible(kBtnScopeSel, play && armed);
+    tc.setVisible(kBtnSettings, true);
 }
 
-void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& pl, const Vec3& pp, float camHeading, float fps, float altitude) {
+void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& pl, const Vec3& pp, float camHeading, float fps, float altitude, const HudExtras* hx) {
     const float d = tc.dp(), W = float(tc.width()), H = float(tc.height());
     const bool edit = tc.editing();
     const bool play = m.phase == Phase::Playing;
@@ -86,7 +89,69 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     }
 
     // ---- mira
-    if (play && m.currentWeapon() != kNoWeapon) crosshair(ui, W * 0.5f, H * 0.5f, 13 * d, Color{1, 1, 1, m.scoped ? 0.95f : 0.7f});
+    const int scope = hx ? hx->scope : 0;
+    const float sb = hx ? hx->scopeBlend : 0.0f;
+    if (play && m.currentWeapon() != kNoWeapon) {
+        if (scope == kScopeRedDot) {   // ponto vermelho
+            ui.disc(W * 0.5f, H * 0.5f, 11 * d, Color{1, 0.2f, 0.15f, 0.35f}, 0.12f);
+            ui.disc(W * 0.5f, H * 0.5f, 3.2f * d, Color{1, 0.12f, 0.1f, 1});
+        } else if (scope >= kScope2x && sb > 0.02f) {
+            // luneta: tudo escuro fora do circulo + retícula fina
+            const float cx = W * 0.5f, cy = H * 0.5f, R = H * (scope == kScope2x ? 0.44f : 0.41f), Ro = std::hypot(W, H) * 0.52f;
+            ui.disc(cx, cy, Ro, Color{0, 0, 0, 0.97f * sb}, 1.0f - R / Ro);
+            ui.disc(cx, cy, R, Color{0, 0, 0, 0.9f * sb}, 2.0f * d / R);
+            const Color lc{0.05f, 0.05f, 0.05f, 0.95f * sb};
+            float t = std::max(1.0f, 0.9f * d), gap = R * 0.05f;
+            ui.rrect(cx - R, cy - t * 0.5f, R - gap, t, t * 0.5f, lc);
+            ui.rrect(cx + gap, cy - t * 0.5f, R - gap, t, t * 0.5f, lc);
+            ui.rrect(cx - t * 0.5f, cy + gap, t, R - gap, t * 0.5f, lc);
+            if (scope == kScope2x) ui.rrect(cx - t * 0.5f, cy - R, t, R - gap, t * 0.5f, lc);
+            float tk = scope == kScopeAwm ? 2.2f * d : 1.4f * d;
+            for (int i = 1; i <= 4; ++i) {   // marcas de distancia (mil-dots)
+                float o = R * 0.11f * float(i);
+                ui.rrect(cx - tk * 3.0f, cy + o - tk * 0.5f, tk * 6.0f, tk, tk * 0.5f, lc);
+                ui.rrect(cx + o - tk * 0.5f, cy - tk * 3.0f, tk, tk * 6.0f, tk * 0.5f, lc);
+                ui.rrect(cx - o - tk * 0.5f, cy - tk * 3.0f, tk, tk * 6.0f, tk * 0.5f, lc);
+            }
+            ui.disc(cx, cy, 1.6f * d, Color{1, 0.1f, 0.1f, sb});
+            ui.text(cx, cy - R * 0.80f, 13 * d, scope == kScopeAwm ? "AWM 8x" : (scope == kScope4x ? "4x" : "2x"), Color{1, 1, 1, 0.75f * sb}, 1);
+        } else crosshair(ui, W * 0.5f, H * 0.5f, 13 * d, Color{1, 1, 1, m.scoped ? 0.95f : 0.7f});
+    }
+    // marcador de acerto (X): branco no corpo, vermelho na cabeca, grande ao eliminar
+    if (play && m.hitMarker > 0.01f) {
+        const float cx = W * 0.5f, cy = H * 0.5f, a = std::fmin(1.0f, m.hitMarker * 2.0f);
+        Color c = m.hitMarkerHead > 0.01f || m.hitKill ? Color{1, 0.15f, 0.1f, a} : Color{1, 1, 1, a};
+        float g = (m.hitKill ? 15.0f : 10.0f) * d + (1.0f - m.hitMarker) * 4.0f * d;
+        for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+                for (int k = 0; k < 3; ++k) ui.disc(cx + sx * (g + k * 3.2f * d), cy + sy * (g + k * 3.2f * d), (m.hitKill ? 1.9f : 1.5f) * d, c);
+    }
+    // de onde vieram os tiros em voce
+    if (play && m.hurtT > 0.01f) {
+        float rel = wrapAngle(m.hurtHeading - camHeading), a = std::fmin(1.0f, m.hurtT * 1.5f), R = 92.0f * d;
+        for (int k = 0; k < 5; ++k) {
+            float aa = rel + (float(k) - 2.0f) * 0.09f;
+            ui.disc(W * 0.5f + std::sin(aa) * R, H * 0.5f - std::cos(aa) * R, (3.4f - std::fabs(float(k) - 2.0f) * 0.5f) * d, Color{1, 0.12f, 0.1f, a});
+        }
+    }
+    if (hx && play) {
+        // nome e vida dos bots
+        const float scR = H * (scope == kScope2x ? 0.44f : 0.41f);
+        auto outside = [&](float x, float y) { return scope >= kScope2x && sb > 0.5f && std::hypot(x - W * 0.5f, y - H * 0.5f) > scR * 0.97f; };
+        for (const HudBotLabel& l : hx->labels) {
+            if (outside(l.x, l.y)) continue;
+            float s = l.scale, w = 46 * d * s, hgt = 5 * d * s;
+            ui.text(l.x, l.y - 17 * d * s, 11 * d * s, "Bot " + num(l.id + 1), Color{1, 1, 1, 0.92f}, 1);
+            ui.rrect(l.x - w * 0.5f, l.y - 4 * d * s, w, hgt, hgt * 0.5f, Color{0, 0, 0, 0.55f});
+            if (l.health01 > 0.01f) ui.rrect(l.x - w * 0.5f, l.y - 4 * d * s, w * l.health01, hgt, hgt * 0.5f, Color{0.95f, 0.25f + 0.5f * l.health01, 0.2f, 1});
+        }
+        // numeros de dano
+        for (const HudPop& p : hx->pops) {
+            if (outside(p.x, p.y)) continue;
+            Color c = p.head ? Color{1, 0.12f, 0.1f, p.alpha} : Color{1, 0.86f, 0.1f, p.alpha};
+            ui.text(p.x, p.y - 12 * d * p.scale, (p.head ? 24.0f : 19.0f) * d * p.scale, num(p.dmg), c, 1);
+        }
+    }
 
     // ---- vida e colete (centro inferior)
     if (play || m.phase == Phase::Dead) {
@@ -141,7 +206,8 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
             }
             case kBtnJump: {
                 roundButton(ui, x, y, r, Color{1, 1, 1, 0.22f * dim}, held, sel);
-                if (m.phase == Phase::Plane || m.phase == Phase::Freefall) ui.text(x, y - 7 * d, 12 * d, m.phase == Phase::Plane ? "PULAR" : "ABRIR", kWhite, 1, false);
+                if (m.phase == Phase::Dead) ui.text(x, y - 5 * d, 10 * d, "RENASCER", kWhite, 1, false);
+                else if (m.phase == Phase::Plane || m.phase == Phase::Freefall) ui.text(x, y - 7 * d, 12 * d, m.phase == Phase::Plane ? "PULAR" : "ABRIR", kWhite, 1, false);
                 else ui.chevron(x, y, r * 0.9f, Color{1, 1, 1, 0.95f}, false);
                 break;
             }
@@ -189,6 +255,23 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
                 } else ui.text(x, y - r * 0.35f, r * 0.55f, "-", Color{1, 1, 1, 0.4f}, 1, false);
                 break;
             }
+            case kBtnPeek: {   // olhadinha: icone de olho
+                roundButton(ui, x, y, r, Color{1, 1, 1, (held ? 0.45f : 0.22f) * dim}, held, sel);
+                ui.rrect(x - r * 0.62f, y - r * 0.30f, r * 1.24f, r * 0.60f, r * 0.30f, Color{1, 1, 1, 0.95f}, r * 0.10f);
+                ui.disc(x, y, r * 0.21f, Color{1, 1, 1, 0.95f});
+                break;
+            }
+            case kBtnScopeSel: {
+                roundButton(ui, x, y, r, Color{0.2f, 0.45f, 0.9f, 0.55f * dim}, held, sel);
+                const char* nm = m.sniper() ? "8x" : (m.scopeSel == 0 ? "PV" : (m.scopeSel == 1 ? "2x" : "4x"));
+                ui.text(x, y - r * 0.38f, r * 0.8f, nm, kWhite, 1, false);
+                break;
+            }
+            case kBtnSettings: {
+                roundButton(ui, x, y, r, Color{0, 0, 0, 0.45f}, held, sel);
+                ui.text(x, y - r * 0.40f, r * 0.62f, "SENS", kWhite, 1, false);
+                break;
+            }
             case kBtnEdit: {
                 roundButton(ui, x, y, r, Color{0, 0, 0, 0.45f}, held, edit);
                 ui.text(x, y - r * 0.5f, r * 0.75f, edit ? "X" : "HUD", kWhite, 1, false);
@@ -209,6 +292,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     if (m.phase == Phase::Dead) {
         ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.45f});
         ui.text(W * 0.5f, H * 0.38f, 34 * d, "VOCÊ FOI ELIMINADO", Color{1, 0.35f, 0.3f, 1}, 1);
+        if (m.deadTime() > 1.2f) ui.text(W * 0.5f, H * 0.38f + 44 * d, 15 * d, "Toque em RENASCER para voltar à partida", Color{1, 1, 1, 0.9f}, 1);
     }
 
     // ---- modo de edicao
@@ -220,10 +304,43 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
         }
         ui.text(W * 0.5f, 102 * d, 13 * d, "Arraste os botões (inclusive o de tiro) · toque num botão e use - / + para o tamanho", Color{1, 1, 1, 0.95f}, 1);
         if (tc.selected() >= 0) {
-            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD"};
+            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD", "Olhadinha", "Trocar mira", "Ajustes"};
             char b[64]; std::snprintf(b, sizeof b, "Selecionado: %s (raio %d dp)", nm[tc.selected()], int(tc.config(tc.selected()).sizeDp + 0.5f));
             ui.text(W * 0.5f, 120 * d, 13 * d, b, Color{1, 0.9f, 0.4f, 1}, 1);
         }
+    }
+    // ---- tela de ajustes: sensibilidade 0-200 + mira assistida
+    if (tc.settingsOpen()) {
+        ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.55f});
+        float px, py, pw, ph;
+        tc.panelRect(px, py, pw, ph);
+        ui.rrect(px, py, pw, ph, 14 * d, Color{0.07f, 0.09f, 0.14f, 0.96f});
+        ui.rrect(px, py, pw, ph, 14 * d, Color{1, 1, 1, 0.25f}, 1.5f * d);
+        ui.text(px + 18 * d, py + 12 * d, 20 * d, "AJUSTES · SENSIBILIDADE", kWhite, 0);
+        ui.text(px + pw - 18 * d, py + 17 * d, 12 * d, "0 a 200 (100 = padrão) · mira assistida 0 a 100", Color{1, 1, 1, 0.65f}, 2);
+        for (const TouchControls::SettingsRow& r : tc.settingsRows()) {
+            int v = tc.rowValue(r.index);
+            float t = float(v) / float(r.maxv);
+            ui.text(r.lx, r.ly, 14 * d, r.label, kWhite, 0);
+            ui.text(r.vx, r.ly - 1 * d, 17 * d, num(v), Color{1, 0.88f, 0.3f, 1}, 2);
+            float tw = r.tx1 - r.tx0;
+            ui.rrect(r.tx0, r.ty - 3.5f * d, tw, 7 * d, 3.5f * d, Color{1, 1, 1, 0.18f});
+            if (v > 0) ui.rrect(r.tx0, r.ty - 3.5f * d, tw * t, 7 * d, 3.5f * d, r.index == 6 ? Color{0.35f, 0.8f, 0.5f, 1} : Color{0.95f, 0.45f, 0.2f, 1});
+            if (r.maxv == 200) ui.rrect(r.tx0 + tw * 0.5f - 1 * d, r.ty - 7 * d, 2 * d, 14 * d, 1 * d, Color{1, 1, 1, 0.35f});   // marca do 100
+            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{1, 1, 1, 1});
+            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{0.95f, 0.45f, 0.2f, 1}, 0.25f);
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                float bx = sgn < 0 ? r.minusX : r.plusX;
+                ui.disc(bx, r.ty, r.bs * 0.5f, Color{1, 1, 1, 0.20f});
+                ui.rrect(bx - r.bs * 0.22f, r.ty - 1.2f * d, r.bs * 0.44f, 2.4f * d, 1.2f * d, kWhite);
+                if (sgn > 0) ui.rrect(bx - 1.2f * d, r.ty - r.bs * 0.22f, 2.4f * d, r.bs * 0.44f, 1.2f * d, kWhite);
+            }
+        }
+        for (const TouchControls::EditRect& r : tc.panelButtons()) {
+            ui.rrect(r.x, r.y, r.w, r.h, 8 * d, r.action == 1 ? Color{0.2f, 0.7f, 0.3f, 0.95f} : Color{0.2f, 0.25f, 0.35f, 0.95f});
+            ui.text(r.x + r.w * 0.5f, r.y + r.h * 0.5f - 8 * d, 15 * d, r.label, kWhite, 1, false);
+        }
+        ui.text(tc.panelButtons().empty() ? px : px + 18 * d, py + ph - 34 * d, 12 * d, "Toque na barra ou use - / + (passos de 5)", Color{1, 1, 1, 0.6f}, 0);
     }
     (void)pl; (void)pp;
 }

@@ -1,10 +1,12 @@
 #pragma once
 #include <vector>
+#include "input/Settings.h"
 
 namespace br {
 
 // Botoes do HUD (estilo Free Fire). Todos (menos kEdit) podem ser movidos e redimensionados no modo de edicao.
-enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnProne, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit, kBtnCount };
+enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnProne, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit,
+                 kBtnPeek, kBtnScopeSel, kBtnSettings, kBtnCount };   // olhadinha, trocar mira (ponto vermelho/2x/4x), ajustes
 
 struct TouchState {
     float moveX = 0, moveY = 0;    // analogico: x direita, y frente (-1..1)
@@ -18,6 +20,8 @@ struct TouchState {
     bool scope = false;            // borda: alterna mira
     bool pickup = false;           // borda
     bool heal = false;             // borda
+    bool peek = false;             // olhadinha segurada (camera livre, o personagem nao gira)
+    bool scopeSel = false;         // borda: troca a mira (ponto vermelho -> 2x -> 4x)
     int slot = -1;                 // borda: 0 ou 1 = trocar para a arma do slot; -1 nenhum
 };
 
@@ -29,6 +33,8 @@ struct HudButtonCfg { float fx, fy, sizeDp; };  // centro como fracao da tela e 
 class TouchControls {
 public:
     struct EditRect { float x, y, w, h; const char* label; int action; };  // action: 0 menos, 1 mais, 2 restaurar, 3 salvar
+    // linha da tela de ajustes: rotulo + valor + barra (-  barra  +). index 0..5 = sensibilidades, 6 = mira assistida
+    struct SettingsRow { int index; const char* label; int maxv; float lx, ly, vx, tx0, tx1, ty, bs, minusX, plusX, top, bottom; };
 
     TouchControls();
     void setScreen(int width, int height, float dp);
@@ -54,6 +60,17 @@ public:
     bool saveLayout() const;
     bool loadLayout();
 
+    // tela de ajustes (sensibilidade 0-200, mira assistida)
+    bool settingsOpen() const { return settingsOpen_; }
+    const GameSettings& settings() const { return settings_; }
+    GameSettings& settingsMutable() { return settings_; }
+    const std::vector<SettingsRow>& settingsRows() const { return rows_; }
+    const std::vector<EditRect>& panelButtons() const { return panelBtns_; }
+    void panelRect(float& x, float& y, float& w, float& h) const { x = panelX_; y = panelY_; w = panelW_; h = panelH_; }
+    int rowValue(int row) const;
+    void setRowValue(int row, int v);
+    void openSettings() { settingsOpen_ = true; }
+
     // analogico
     bool joyActive() const { return joyActive_; }
     float joyBaseX() const { return baseX_; }
@@ -66,7 +83,7 @@ public:
     int height() const { return h_; }
 
 private:
-    enum class Role { None, Joystick, Look, Button, EditDrag };
+    enum class Role { None, Joystick, Look, Button, EditDrag, Slider };
     struct Pointer { int id = -1; Role role = Role::None; int btn = -1; float lastX = 0, lastY = 0, offX = 0, offY = 0; };
 
     Pointer* find(int id);
@@ -74,6 +91,8 @@ private:
     int hitButton(float x, float y) const;
     void press(int b);
     void layoutEditRects();
+    void layoutSettings();
+    void sliderFromX(int row, float x);
 
     static constexpr int kMaxPointers = 10;
     Pointer pointers_[kMaxPointers];
@@ -85,6 +104,11 @@ private:
     float homeX_ = 0, homeY_ = 0, baseX_ = 0, baseY_ = 0, knobX_ = 0, knobY_ = 0;
     bool joyActive_ = false, editing_ = false;
     float joyVX_ = 0, joyVY_ = 0, lookDX_ = 0, lookDY_ = 0;
+    GameSettings settings_;
+    std::vector<SettingsRow> rows_;
+    std::vector<EditRect> panelBtns_;
+    float panelX_ = 0, panelY_ = 0, panelW_ = 0, panelH_ = 0;
+    bool settingsOpen_ = false, qScopeSel_ = false;
     bool qJump_ = false, qCrouch_ = false, qProne_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false;
     int qSlot_ = -1;
 };

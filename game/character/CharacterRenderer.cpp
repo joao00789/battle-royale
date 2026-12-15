@@ -68,12 +68,13 @@ void CharacterRenderer::shutdown() {
     loaded_ = false;
 }
 
-void CharacterRenderer::draw(const Mat4& viewProj, const Mat4& model, const Vec3& lightDir, const Vec3& camPos, const Vec3& fog, float fogStart, float fogEnd) {
+void CharacterRenderer::draw(const Animator& anim, const Mat4& viewProj, const Mat4& model, const Vec3& lightDir, const Vec3& camPos, const Vec3& fog, float fogStart, float fogEnd, const Vec3& tint) {
     if (!loaded_) return;
     shader_.use();
     glUniformMatrix4fv(shader_.uniform("uViewProj"), 1, GL_FALSE, viewProj.m);
     glUniformMatrix4fv(shader_.uniform("uModel"), 1, GL_FALSE, model.m);
-    glUniformMatrix4fv(shader_.uniform("uBones"), kBoneCount, GL_FALSE, anim_.skin()[0].m);
+    glUniformMatrix4fv(shader_.uniform("uBones"), kBoneCount, GL_FALSE, anim.skin()[0].m);
+    glUniform3f(shader_.uniform("uTint"), tint.x, tint.y, tint.z);
     glUniform3f(shader_.uniform("uLightDir"), lightDir.x, lightDir.y, lightDir.z);
     glUniform3f(shader_.uniform("uCamPos"), camPos.x, camPos.y, camPos.z);
     glUniform3f(shader_.uniform("uFogColor"), fog.x, fog.y, fog.z);
@@ -88,9 +89,9 @@ void CharacterRenderer::draw(const Mat4& viewProj, const Mat4& model, const Vec3
     glEnable(GL_CULL_FACE);
 }
 
-void CharacterRenderer::drawWeapon(const Mat4& model, InstanceBuffer& scratch) {
-    if (!anim_.weaponVisible()) return;
-    Mat4 m = model * anim_.weaponMatrix();
+void CharacterRenderer::drawWeapon(const Animator& anim, const Mat4& model, InstanceBuffer& scratch) {
+    if (!anim.weaponVisible()) return;
+    Mat4 m = model * anim.weaponMatrix();
     Instance in;
     std::memcpy(in.m, m.m, sizeof(in.m));
     in.tint[0] = in.tint[1] = in.tint[2] = 1.0f; in.pad = 0.0f;

@@ -13,7 +13,11 @@ public:
     void update(float dt, const World& world, const Vec3& playerPos, float deltaYaw, float deltaPitch);
     CameraParams params() const;
     float yaw() const { return yaw_; }
+    float pitch() const { return pitch_; }
     void setYaw(float y) { yaw_ = y; }
+    void setPitch(float p) { pitch_ = clampf(p, -0.45f, 1.35f); }
+    // soma direta ao yaw/pitch (puxao da mira assistida; mesmo sentido de yaw()/pitch())
+    void addLook(float dyaw, float dpitch) { yaw_ += dyaw; pitch_ = clampf(pitch_ + dpitch, -0.45f, 1.35f); }
     void setDistance(float d) { dist_ = d; }          // distancia desejada (ja suavizada por quem chama)
     void setShoulder(float s) { shoulder_ = s; }      // deslocamento lateral para a direita (m); 0 = centralizado
     void setFov(float f) { fov_ = f; }                // campo de visao vertical (rad)

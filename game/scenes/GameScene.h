@@ -21,9 +21,15 @@ public:
     void render();
 
     TouchControls& controls() { return controls_; }
+    // acesso para testes/ferramentas (harness)
+    Match& match() { return match_; }
+    Player& player() { return player_; }
+    OrbitCamera& camera() { return camera_; }
+    World& world() { return world_; }
 
 private:
     void buildMinimap();
+    bool project(const Mat4& viewProj, const Vec3& p, float& x, float& y) const;
 
     World world_;
     Player player_;
@@ -32,6 +38,9 @@ private:
     UiRenderer ui_;
     TouchControls controls_;
     Match match_;
+    bool peeking_ = false, returning_ = false;
+    float peekYaw_ = 0.0f, peekPitch_ = 0.0f;
+    float lookRate_ = 0.0f;
     float adaptTimer_ = 0.0f, adaptCooldown_ = 8.0f, fps_ = 60.0f, camDist_ = 2.3f, fov_ = 0.9f, shoulder_ = 0.55f, eye_ = 1.55f;
     std::vector<uint8_t> minimap_;
     int minimapSize_ = 0;

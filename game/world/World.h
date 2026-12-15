@@ -69,6 +69,10 @@ public:
     const std::vector<Placement>& props() const { return props_; }
     const std::vector<CircleCollider>& circles() const { return circles_; }
     const std::vector<BoxCollider>& boxes() const { return boxes_; }
+    // Colisores perto de (x,z): indices em circles()/boxes() (grade de 16 m, cada colisor registrado com 1 m de folga).
+    // Muito mais rapido que varrer todos (tiros, IA dos bots, colisao).
+    const std::vector<int>& nearCircles(float x, float z) const { return cellList(cellCircles_, x, z); }
+    const std::vector<int>& nearBoxes(float x, float z) const { return cellList(cellBoxes_, x, z); }
     const std::vector<Village>& villages() const { return villages_; }
     const std::vector<HouseInfo>& houses() const { return houses_; }
     const std::vector<LootSpot>& lootSpots() const { return loot_; }
@@ -92,6 +96,8 @@ private:
     struct Caster { float x, z, r, strength; };
 
     void buildHeightGrid();
+    void buildColliderGrid();
+    const std::vector<int>& cellList(const std::vector<std::vector<int>>& g, float x, float z) const;
     float shadowAt(float x, float z) const;
     void buildCasterGrid();
     void placeVillagesAndHouses(uint32_t seed);
@@ -108,6 +114,7 @@ private:
     std::vector<Occ> occ_;
     std::vector<Caster> casters_;
     std::vector<std::vector<int>> occGrid_;
+    std::vector<std::vector<int>> cellCircles_, cellBoxes_;
     std::vector<std::vector<int>> casterGrid_;
     VegetationConfig cfg_;
     Vec3 spawn_, demoCenter_;

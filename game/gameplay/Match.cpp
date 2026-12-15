@@ -1,15 +1,19 @@
 #include "gameplay/Match.h"
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 namespace br {
 
-const WeaponDef kWeaponDefs[3] = {
-    {"Pistola", 12, 24.0f, 4.5f, 0.010f, 120.0f},
-    {"Fuzil", 30, 28.0f, 9.0f, 0.016f, 220.0f},
-    {"Submetralhadora", 25, 19.0f, 13.0f, 0.030f, 150.0f},
+const WeaponDef kWeaponDefs[kWeaponCount] = {
+    {"Pistola", 12, 24.0f, 4.5f, 0.010f, 120.0f, 1.8f},
+    {"Fuzil", 30, 28.0f, 9.0f, 0.016f, 220.0f, 2.0f},
+    {"Submetralhadora", 25, 19.0f, 13.0f, 0.030f, 150.0f, 1.8f},
+    {"AWM", 5, 95.0f, 0.9f, 0.0015f, 420.0f, 2.5f},   // sniper: 2 tiros no corpo, 1 na cabeca
 };
-const char* const kItemNames[kItemTypeCount] = {"Pistola", "Fuzil", "Submetralhadora", "Munição", "Kit médico", "Colete"};
+const float kScopeMag[kScopeCount] = {1.0f, 1.35f, 2.0f, 4.0f, 8.0f};
+const char* const kScopeNames[kScopeCount] = {"Sem mira", "Ponto vermelho", "Mira 2x", "Mira 4x", "AWM"};
+const char* const kItemNames[kItemTypeCount] = {"Pistola", "Fuzil", "Submetralhadora", "AWM", "Munição", "Kit médico", "Colete"};
 
 namespace {
 constexpr float kPlaneAlt = 150.0f, kPlaneSpeed = 42.0f;
@@ -25,14 +29,16 @@ bool raycastWorld(const World& w, const Vec3& o, const Vec3& d, float maxDist, V
         float th = w.terrainHeight(p.x, p.z);
         bool hitSomething = p.y < th;
         if (!hitSomething) {
-            for (const CircleCollider& c : w.circles()) {
+            for (int ci : w.nearCircles(p.x, p.z)) {
+                const CircleCollider& c = w.circles()[size_t(ci)];
                 if (p.y < c.y0 || p.y > c.y1) continue;
                 float dx = p.x - c.x, dz = p.z - c.z;
                 if (dx * dx + dz * dz < c.r * c.r) { hitSomething = true; break; }
             }
         }
         if (!hitSomething) {
-            for (const BoxCollider& b : w.boxes()) {
+            for (int bi : w.nearBoxes(p.x, p.z)) {
+                const BoxCollider& b = w.boxes()[size_t(bi)];
                 if (p.y < b.y0 || p.y > b.y1) continue;
                 float dx = p.x - b.x, dz = p.z - b.z;
                 if (dx * dx + dz * dz > (b.hx + b.hz + 1.0f) * (b.hx + b.hz + 1.0f)) continue;
@@ -48,12 +54,12 @@ bool raycastWorld(const World& w, const Vec3& o, const Vec3& d, float maxDist, V
     return false;
 }
 
-void Match::init(const World& world) {
+void Match::init(const World& world, bool testLoadout) {
     loot.clear();
     const std::vector<LootSpot>& spots = world.lootSpots();
     for (size_t i = 0; i < spots.size(); ++i) {
         float r = float(hash32(uint32_t(i) * 7919u + 13u) & 0xFFFF) / 65535.0f;
-        int type = r < 0.10f ? kItemRifle : r < 0.22f ? kItemSmg : r < 0.34f ? kItemPistol : r < 0.64f ? kItemAmmo : r < 0.84f ? kItemMedkit : kItemArmor;
+        int type = r < 0.04f ? kItemAwm : r < 0.14f ? kItemRifle : r < 0.26f ? kItemSmg : r < 0.36f ? kItemPistol : r < 0.64f ? kItemAmmo : r < 0.84f ? kItemMedkit : kItemArmor;
         loot.push_back({spots[i].pos, type, false});
     }
     Vec3 dc = world.demoCenter();
@@ -65,21 +71,26 @@ void Match::init(const World& world) {
     phase = Phase::Plane;
     planeT_ = 0.0f;
     health = 100; armor = 0; medkits = 1; kills = 0; alive = 1;
-    weapon[0] = kPistol; weapon[1] = kNoWeapon; mag[0] = 12; mag[1] = 0; current = 0; reserve = 36;
-    crouching = scoped = false; reloadT_ = -1.0f; feed.clear(); tracers.clear();
+    if (testLoadout) { weapon[0] = kRifle; weapon[1] = kAwm; mag[0] = 30; mag[1] = 5; current = 0; reserve = 150; }
+    else { weapon[0] = kPistol; weapon[1] = kNoWeapon; mag[0] = 12; mag[1] = 0; current = 0; reserve = 36; }
+    crouching = scoped = prone = false; stance = stanceGoal_ = 0; scopeSel = 0; reloadT_ = -1.0f; feed.clear(); tracers.clear();
+    bots.clear(); pops.clear(); hitMarker = hitMarkerHead = 0.0f; hitKill = false; hurtT = 0.0f; assistYaw = assistPitch = 0.0f; fireHeldT_ = deadT_ = 0.0f;
 }
 
 float Match::planeProgress() const { return clampf(planeT_ * kPlaneSpeed / length(planeEnd_ - planeStart_), 0.0f, 1.0f); }
 
 float Match::altitudeAboveGround(const World& w) const { return airPos.y - w.terrainHeight(airPos.x, airPos.z); }
 
-void Match::takeDamage(float d) {
+void Match::takeDamage(float d, int attacker) {
     if (phase == Phase::Dead) return;
     float absorbed = std::min(armor, d * 0.5f);
     armor -= absorbed;
     health -= d - absorbed;
     damageFlash = 1.0f;
-    if (health <= 0.0f) { health = 0.0f; phase = Phase::Dead; say("Você foi eliminado"); }
+    if (health <= 0.0f) {
+        health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false;
+        say(attacker >= 0 ? "Bot " + std::to_string(attacker + 1) + " eliminou você" : std::string("Você foi eliminado"));
+    }
 }
 
 void Match::leavePlane(const Vec3& camForward) {
@@ -125,6 +136,11 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
     for (FeedLine& f : feed) f.life -= dt;
     feed.erase(std::remove_if(feed.begin(), feed.end(), [](const FeedLine& f) { return f.life <= 0.0f; }), feed.end());
     propAngle += dt * 38.0f;
+    hitMarkerHead = std::max(0.0f, hitMarkerHead - dt * 5.0f);
+    hurtT = std::max(0.0f, hurtT - dt);
+    for (DamagePop& p : pops) p.life -= dt;
+    pops.erase(std::remove_if(pops.begin(), pops.end(), [](const DamagePop& p) { return p.life <= 0.0f; }), pops.end());
+    assistYaw = assistPitch = 0.0f; assistActive = false;
 
     switch (phase) {
         case Phase::Plane: {
@@ -169,6 +185,7 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
                 player.yaw = airYaw;
                 phase = Phase::Playing;
                 lastPos_ = land;
+                if (botsEnabled) spawnBots(land, world);
                 say("Pouso! Procure armas e itens nas casas");
             }
             break;
@@ -177,7 +194,13 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
             playing(dt, in, camYaw, camPos, camForward, muzzle, player, world);
             break;
         case Phase::Dead:
+            deadT_ += dt;
+            if (in.jump && deadT_ > 1.2f) respawnPlayer(player, world);
             break;
+    }
+    if (phase == Phase::Playing || phase == Phase::Dead) {
+        updateBots(dt, player, world);
+        alive = (phase == Phase::Dead ? 0 : 1) + botsAlive();
     }
 }
 
@@ -190,6 +213,10 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
     if (stance != stanceGoal_ && stanceTimer_ <= 0.0f) { stance += stanceGoal_ > stance ? 1 : -1; stanceTimer_ = 0.30f; }
     crouching = stance == 1; prone = stance == 2;
     if (in.scope) scoped = !scoped;
+    if (in.scopeSel) {
+        if (currentWeapon() == kAwm) say("A AWM usa a própria luneta (8x)");
+        else { scopeSel = (scopeSel + 1) % 3; static const char* nm[3] = {"Ponto vermelho", "Mira 2x", "Mira 4x"}; say(std::string("Mira: ") + nm[scopeSel]); }
+    }
     // a arma mira para onde a camera olha enquanto atira/mira
     bool aiming = (in.fire && currentWeapon() != kNoWeapon) || scoped;
     if (aiming) aimTimer_ = 2.5f; else aimTimer_ = std::max(0.0f, aimTimer_ - dt);
@@ -242,6 +269,7 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
 
     // recarga e tiro
     int w = currentWeapon();
+    fireHeldT_ = in.fire ? fireHeldT_ + dt : 0.0f;
     cooldown_ = std::max(0.0f, cooldown_ - dt);
     if (reloadT_ >= 0.0f) {
         reloadT_ += dt;
@@ -250,6 +278,9 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
             mag[current] += take; reserve -= take; reloadT_ = -1.0f;
         }
     }
+    Vec3 assistDir = camForward; bool assisted = false;
+    if (in.fire && w != kNoWeapon && aimAssist > 0.01f && !player.swimming() && reloadT_ < 0.0f && mag[current] > 0)
+        assisted = computeAssist(dt, camPos, camForward, assistDir, world);
     if (w != kNoWeapon) {
         bool wantReload = in.reload || (mag[current] == 0 && in.fire);
         if (wantReload && reloadT_ < 0.0f && mag[current] < kWeaponDefs[w].mag && reserve > 0 && !player.swimming()) { reloadT_ = 0.0f; reloadNow = true; }
@@ -258,14 +289,354 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
             cooldown_ = 1.0f / wd.rate;
             mag[current]--;
             Vec3 dir = camForward;
-            dir = normalize(dir + Vec3(rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f) * (wd.spread * 2.0f));
+            if (assisted) dir = assistDir;
+            float spreadMul = scoped ? 0.35f : (w == kAwm ? 8.0f : 1.0f);   // sniper sem luneta e bem imprecisa
+            dir = normalize(dir + Vec3(rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f) * (wd.spread * 2.0f * spreadMul));
             float toPlayer = length(player.pos + Vec3(0, 1.2f, 0) - camPos);
             Vec3 origin = camPos + dir * (toPlayer + 0.6f);
             Vec3 hit;
             raycastWorld(world, origin, dir, wd.range, hit);
+            float wallDist = length(hit - origin);
+            Vec3 botHit;
+            if (shootBots(origin, dir, wd.range, wallDist, wd, botHit)) hit = botHit;
             tracers.push_back({muzzle, hit, 0.09f});
             firedNow = true;
         }
+    }
+}
+
+
+// ============================================================ bots, combate e mira assistida
+namespace {
+// raio (direcao unitaria) contra cilindro vertical; t = distancia da entrada
+bool rayVCylinder(const Vec3& o, const Vec3& d, float cx, float cz, float r, float y0, float y1, float& t) {
+    float t0 = 0.0f, t1 = 1e9f;
+    if (std::fabs(d.y) < 1e-6f) { if (o.y < y0 || o.y > y1) return false; }
+    else {
+        float a = (y0 - o.y) / d.y, b = (y1 - o.y) / d.y;
+        if (a > b) std::swap(a, b);
+        t0 = std::max(t0, a); t1 = std::min(t1, b);
+    }
+    float ox = o.x - cx, oz = o.z - cz, A = d.x * d.x + d.z * d.z;
+    if (A < 1e-9f) { if (ox * ox + oz * oz > r * r) return false; }
+    else {
+        float B = ox * d.x + oz * d.z, C = ox * ox + oz * oz - r * r, disc = B * B - A * C;
+        if (disc < 0.0f) return false;
+        float sq = std::sqrt(disc);
+        t0 = std::max(t0, (-B - sq) / A); t1 = std::min(t1, (-B + sq) / A);
+    }
+    if (t0 > t1) return false;
+    t = t0;
+    return true;
+}
+bool raySphere(const Vec3& o, const Vec3& d, const Vec3& c, float r, float& t) {
+    Vec3 oc = o - c;
+    float b = dot(oc, d), cc = dot(oc, oc) - r * r, disc = b * b - cc;
+    if (disc < 0.0f) return false;
+    float sq = std::sqrt(disc), t0 = -b - sq;
+    if (t0 < 0.0f) { t0 = -b + sq; if (t0 < 0.0f) return false; }
+    t = t0;
+    return true;
+}
+// ponto do espaco do modelo -> mundo (mesma matriz do CharacterRenderer: escala 1,8, +0,5 em y, giro em yaw)
+Vec3 modelPoint(const Vec3& feet, float yaw, const Vec3& m) {
+    float c = std::cos(yaw), s = std::sin(yaw);
+    Vec3 q = (m + Vec3(0, 0.5f, 0)) * 1.8f;
+    return feet + Vec3(c * q.x + s * q.z, q.y, -s * q.x + c * q.z);
+}
+const int kBotWeapons[3] = {kRifle, kRifle, kSmg};
+}  // namespace
+
+int Match::botsAlive() const {
+    int n = 0;
+    for (const Bot& b : bots) n += b.alive ? 1 : 0;
+    return n;
+}
+
+int Match::activeScope() const {
+    if (!scoped || currentWeapon() == kNoWeapon) return kScopeNone;
+    return currentWeapon() == kAwm ? kScopeAwm : kScopeRedDot + scopeSel;
+}
+
+bool Match::validSpot(const World& w, float x, float z) const {
+    const float lim = World::kSize * 0.5f - 30.0f;
+    if (std::fabs(x) > lim || std::fabs(z) > lim) return false;
+    float h = w.terrainHeight(x, z);
+    return h > 1.5f && w.waterDistance(x, z, h) > 4.0f;
+}
+
+void Match::respawnBot(Bot& b, const Vec3& around, const World& w, float minD, float maxD) {
+    Vec3 p = around;
+    for (int i = 0; i < 80; ++i) {
+        float a = rnd() * 6.2831853f, d = minD + (maxD - minD) * rnd();
+        float x = around.x + std::sin(a) * d, z = around.z + std::cos(a) * d;
+        if (validSpot(w, x, z)) { p = Vec3(x, w.groundHeight(x, z), z); break; }
+    }
+    b.body.reset(p);
+    b.body.yaw = rnd() * 6.2831853f;
+    b.alive = true; b.health = 100.0f; b.deadT = 0.0f;
+    b.weapon = kBotWeapons[int(rnd() * 3.0f) % 3];
+    b.mag = kWeaponDefs[b.weapon].mag; b.reloadT = -1.0f;
+    b.state = 0; b.sees = false; b.seeT = 0.0f; b.alertT = 0.0f; b.goalT = 0.0f; b.burstLeft = 0; b.pauseT = 0.5f + rnd(); b.crouch = false;
+    b.stuckRef = p; b.stuckT = 0.0f; b.losT = rnd() * 0.2f;
+    b.anim.snap();
+}
+
+void Match::spawnBots(const Vec3& around, const World& w, int count) {
+    bots.clear();
+    bots.resize(size_t(count));
+    for (int i = 0; i < count; ++i) {
+        Bot& b = bots[size_t(i)];
+        b.id = i;
+        // os dois primeiros nascem perto (briga rapida), os outros mais longe
+        respawnBot(b, around, w, i < 2 ? 28.0f : 40.0f, i < 2 ? 45.0f : 85.0f);
+    }
+    alive = 1 + botsAlive();
+}
+
+void Match::respawnPlayer(Player& player, const World& w) {
+    Vec3 best = player.pos; float bestD = -1.0f;
+    for (int i = 0; i < 24; ++i) {
+        float x = 0, z = 0; bool ok = false;
+        for (int k = 0; k < 30 && !ok; ++k) {
+            x = (rnd() - 0.5f) * (World::kSize - 140.0f); z = (rnd() - 0.5f) * (World::kSize - 140.0f);
+            ok = validSpot(w, x, z);
+        }
+        if (!ok) continue;
+        float dmin = 1e9f;
+        for (const Bot& b : bots) if (b.alive) dmin = std::min(dmin, std::hypot(b.body.pos.x - x, b.body.pos.z - z));
+        if (dmin > bestD) { bestD = dmin; best = Vec3(x, w.groundHeight(x, z), z); }
+    }
+    player.reset(best);
+    health = 100.0f; armor = 0.0f; phase = Phase::Playing; stance = stanceGoal_ = 0; crouching = prone = scoped = false; reloadT_ = -1.0f;
+    mag[current] = std::max(mag[current], 1); damageFlash = 0.0f; deadT_ = 0.0f; hurtT = 0.0f;
+    say("Você renasceu");
+}
+
+// dano do jogador nos bots: acha o primeiro bot (cabeca ou corpo) antes de qualquer parede; devolve true se acertou
+bool Match::shootBots(const Vec3& o, const Vec3& d, float range, float wallDist, const WeaponDef& wd, Vec3& endPoint) {
+    int bi = -1; bool head = false; float bt = std::min(range, wallDist);
+    for (size_t i = 0; i < bots.size(); ++i) {
+        const Bot& b = bots[i];
+        if (!b.alive) continue;
+        const Vec3& p = b.body.pos;
+        float dx = p.x - o.x, dz = p.z - o.z;
+        if (dx * dx + dz * dz > (range + 2.0f) * (range + 2.0f)) continue;
+        float t;
+        if (raySphere(o, d, p + Vec3(0, b.headY(), 0), kBotHeadR, t) && t < bt) { bt = t; bi = int(i); head = true; }
+        if (rayVCylinder(o, d, p.x, p.z, kBotBodyR, p.y + 0.05f, p.y + b.headY() - kBotHeadR * 0.6f, t) && t < bt) { bt = t; bi = int(i); head = false; }
+    }
+    if (bi < 0) return false;
+    Bot& b = bots[size_t(bi)];
+    float falloff = wd.range > 300.0f ? 1.0f : 1.0f - 0.35f * (bt / wd.range);
+    int dmg = std::max(1, int(wd.damage * falloff * (head ? wd.headMul : 1.0f) + 0.5f));
+    endPoint = o + d * bt;
+    b.health -= float(dmg);
+    b.hurtT = 0.25f; b.anim.hit();
+    b.alertT = 8.0f; b.lastSeen = o;   // procura de onde veio o tiro
+    b.state = 1;
+    hitMarker = 1.0f; hitMarkerHead = head ? 1.0f : 0.0f; hitKill = false;
+    pops.push_back({endPoint + Vec3(0, 0.15f, 0), dmg, head, 0.95f, (rnd() - 0.5f) * 0.6f});
+    if (b.health <= 0.0f) {
+        b.alive = false; b.health = 0.0f; b.deadT = 0.0f; b.respawnT = 7.0f; b.crouch = false;
+        hitKill = true; ++kills;
+        say(std::string("Você eliminou Bot ") + std::to_string(b.id + 1) + (head ? " (tiro na cabeça)" : ""));
+        loot.push_back({b.body.pos, b.weapon, false});
+        loot.push_back({b.body.pos + Vec3(0.7f, 0, 0.4f), kItemAmmo, false});
+    }
+    return true;
+}
+
+// mira assistida: com o botao de tiro apertado e um bot perto da mira (e visivel), a mira da um puxaozinho ate o peito.
+// Nao puxa se a mira ja esta na cabeca ou ja esta em cima do peito. outDir = direcao do tiro com o puxao.
+bool Match::computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& w) {
+    const int w0 = currentWeapon();
+    if (w0 == kNoWeapon) return false;
+    const float mag = kScopeMag[activeScope()];
+    int best = -1; float bestAng = 1e9f; Vec3 bestDir;
+    for (size_t i = 0; i < bots.size(); ++i) {
+        const Bot& b = bots[i];
+        if (!b.alive) continue;
+        Vec3 chest = b.body.pos + Vec3(0, b.crouch ? 0.85f : 1.25f, 0);
+        Vec3 v = chest - camPos;
+        float dist = length(v);
+        if (dist < 1.5f || dist > std::min(kWeaponDefs[w0].range * 0.7f, 140.0f)) continue;
+        Vec3 dv = v * (1.0f / dist);
+        float ang = std::acos(clampf(dot(fwd, dv), -1.0f, 1.0f));
+        float thr = clampf(std::atan2(1.6f, dist), 0.03f, 0.18f) / std::sqrt(std::max(1.0f, mag));
+        if (ang > thr || ang >= bestAng) continue;
+        Vec3 hit;
+        if (raycastWorld(w, camPos, dv, dist - 0.6f, hit)) continue;   // atras de parede/terreno
+        best = int(i); bestAng = ang; bestDir = dv;
+    }
+    if (best < 0) return false;
+    const Bot& b = bots[size_t(best)];
+    float t;
+    if (raySphere(camPos, fwd, b.body.pos + Vec3(0, b.headY(), 0), kBotHeadR + 0.08f, t)) return false;   // ja na cabeca: deixa o jogador
+    if (bestAng < 0.004f) return false;
+    float rate = 16.0f * aimAssist * (fireHeldT_ < 0.18f ? 2.2f : 1.0f);
+    float k = 1.0f - std::exp(-rate * dt);
+    outDir = normalize(fwd + (bestDir - fwd) * k);
+    float yawNow = std::atan2(-fwd.x, -fwd.z), pitchNow = -std::asin(clampf(fwd.y, -1.0f, 1.0f));
+    float yawT = std::atan2(-bestDir.x, -bestDir.z), pitchT = -std::asin(clampf(bestDir.y, -1.0f, 1.0f));
+    assistYaw = wrapAngle(yawT - yawNow) * k;
+    assistPitch = (pitchT - pitchNow) * k;
+    assistActive = true;
+    return true;
+}
+
+// tiro de um bot no jogador (hitscan com erro de pontaria que cresce com a distancia)
+void Match::botShoot(Bot& b, const Vec3& eye, const Vec3& chest, float dist, Player& pl, const World& w) {
+    const WeaponDef& wd = kWeaponDefs[b.weapon];
+    Vec3 toT = (chest - eye) * (1.0f / std::max(dist, 0.1f));
+    float sigma = 0.030f + 0.0008f * dist;
+    if (speed_ > 3.0f) sigma *= 1.35f;
+    if (b.seeT < 1.0f) sigma *= 1.4f;   // primeiras rajadas mais erradas
+    Vec3 dir = normalize(toT + Vec3(rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f) * (2.0f * sigma));
+    Vec3 wallHit;
+    float range = std::min(wd.range, dist + 4.0f);
+    raycastWorld(w, eye, dir, range, wallHit);
+    float wallDist = length(wallHit - eye), t = 0.0f;
+    const float top = playerTop();
+    bool hit = false, head = false;
+    if (phase == Phase::Playing && rayVCylinder(eye, dir, pl.pos.x, pl.pos.z, 0.34f, pl.pos.y, pl.pos.y + top, t) && t < wallDist) {
+        hit = true;
+        head = !prone && eye.y + dir.y * t > pl.pos.y + top - 0.25f;
+    }
+    Vec3 mz = b.muzzleWorld;
+    tracers.push_back({mz, hit ? eye + dir * t : wallHit, 0.09f});
+    b.anim.fire();
+    b.aimHold = 1.5f;
+    if (hit) {
+        takeDamage(wd.damage * botDamageScale * (head ? 1.7f : 1.0f), b.id);
+        hurtT = 1.2f;
+        hurtHeading = std::atan2(b.body.pos.x - pl.pos.x, -(b.body.pos.z - pl.pos.z));
+    }
+}
+
+void Match::updateBots(float dt, Player& pl, const World& w) {
+    const bool playerAlive = phase == Phase::Playing;
+    const Vec3 pp = pl.pos;
+    const float top = playerTop();
+    const Vec3 pChest = pp + Vec3(0, top * 0.7f, 0);
+    for (Bot& b : bots) {
+        if (!b.alive) {
+            b.deadT += dt; b.respawnT -= dt;
+            AnimInput ai; ai.dead = true; ai.armed = true;
+            b.anim.update(dt, ai);
+            if (b.respawnT <= 0.0f && botRespawn) respawnBot(b, pp, w, 45.0f, 85.0f);
+            continue;
+        }
+        if (botsFrozen) { AnimInput ai; ai.armed = true; ai.aiming = true; b.anim.update(dt, ai); b.muzzleWorld = modelPoint(b.body.pos, b.body.yaw, b.anim.muzzleModel()); continue; }
+        const Vec3 bp = b.body.pos;
+        b.hurtT = std::max(0.0f, b.hurtT - dt);
+        b.alertT = std::max(0.0f, b.alertT - dt);
+        b.aimHold = std::max(0.0f, b.aimHold - dt);
+        b.fireCd = std::max(0.0f, b.fireCd - dt);
+        const Vec3 eye = bp + Vec3(0, b.crouch ? 1.05f : 1.55f, 0);
+        Vec3 toP = pChest - eye;
+        float dist = length(toP);
+        // percepcao: linha de visada (a cada ~0,15 s), campo de visao e alerta ao ser atingido
+        b.losT -= dt;
+        if (b.losT <= 0.0f) {
+            b.losT = 0.12f + 0.06f * rnd();
+            bool los = false;
+            if (playerAlive && dist < 120.0f && dist > 0.5f) {
+                Vec3 flat = normalize(Vec3(toP.x, 0, toP.z));
+                float cosA = flat.x * std::sin(b.body.yaw) + flat.z * std::cos(b.body.yaw);
+                bool inView = dist < 30.0f || cosA > 0.15f || b.alertT > 0.0f;
+                if (inView) { Vec3 hit; los = !raycastWorld(w, eye, toP * (1.0f / dist), dist - 0.6f, hit); }
+            }
+            b.sees = los;
+        }
+        if (b.sees) { b.seeT += dt; b.lastSeen = pp; b.alertT = 6.0f; b.state = 1; }
+        else { b.seeT = 0.0f; if (b.state == 1) b.state = b.alertT > 0.0f ? 2 : 0; if (b.state == 2 && b.alertT <= 0.0f) b.state = 0; }
+        if (!playerAlive && b.state != 0) { b.state = 0; b.sees = false; }
+
+        // movimento desejado
+        Vec3 mv(0, 0, 0); bool run = false, jump = false; float sc = 1.0f;
+        const float pref = b.weapon == kSmg ? 12.0f : (b.weapon == kPistol ? 14.0f : 24.0f);
+        if (b.state == 1 && b.sees) {
+            Vec3 flat = normalize(Vec3(toP.x, 0, toP.z));
+            Vec3 strafe(flat.z * b.strafeDir, 0, -flat.x * b.strafeDir);
+            b.strafeT -= dt;
+            if (b.strafeT <= 0.0f) { if (rnd() < 0.6f) b.strafeDir = -b.strafeDir; b.strafeT = 0.8f + 1.4f * rnd(); }
+            if (dist > pref + 8.0f) { mv = flat; run = dist > 40.0f; sc = 1.0f; }
+            else if (dist < pref - 6.0f) { mv = flat * -0.7f + strafe * 0.6f; sc = 0.8f; }
+            else { mv = strafe; sc = b.pauseT > 0.0f ? 0.8f : 0.45f; }
+            b.crouchT -= dt;
+            if (b.crouchT <= 0.0f) { b.crouch = dist > 14.0f && b.pauseT > 0.0f && rnd() < 0.35f; b.crouchT = 0.9f + rnd(); }
+            if (b.crouch) sc *= 0.55f;
+        } else {
+            b.crouch = false;
+            if (b.state == 2) {
+                mv = Vec3(b.lastSeen.x - bp.x, 0, b.lastSeen.z - bp.z);
+                run = true;
+                if (length(mv) < 4.0f) { b.alertT = 0.0f; b.state = 0; mv = Vec3(0, 0, 0); }
+            } else {
+                b.goalT -= dt;
+                float gd = std::hypot(b.goal.x - bp.x, b.goal.z - bp.z);
+                if (b.goalT <= 0.0f || gd < 2.5f) {
+                    for (int k = 0; k < 20; ++k) {
+                        float a = rnd() * 6.2831853f, d = 25.0f + 40.0f * rnd();
+                        float x = bp.x + std::sin(a) * d, z = bp.z + std::cos(a) * d;
+                        if (validSpot(w, x, z)) { b.goal = Vec3(x, 0, z); break; }
+                    }
+                    b.goalT = 12.0f + 8.0f * rnd();
+                }
+                mv = Vec3(b.goal.x - bp.x, 0, b.goal.z - bp.z); sc = 0.8f;
+            }
+        }
+        if (b.body.swimming()) { b.goalT = 0.0f; run = false; }
+        // preso? (andou pouco quando devia andar): muda de rumo e pula
+        b.stuckT += dt;
+        if (b.stuckT > 1.2f) {
+            float moved = std::hypot(bp.x - b.stuckRef.x, bp.z - b.stuckRef.z);
+            if (length(mv) > 0.1f && moved < 0.7f) { b.goalT = 0.0f; b.strafeDir = -b.strafeDir; b.jumpT = 0.4f; }
+            b.stuckRef = bp; b.stuckT = 0.0f;
+        }
+        if (b.jumpT > 0.0f) { b.jumpT -= dt; jump = true; }
+
+        const float y0 = b.body.yaw;
+        b.body.speedScale = sc;
+        Vec3 before = bp;
+        if (length(mv) > 0.01f) { Vec3 d = normalize(mv); b.body.update(dt, 0.0f, 1.0f, std::atan2(-d.x, -d.z), jump, run, w); }
+        else b.body.update(dt, 0.0f, 0.0f, 0.0f, false, false, w);
+        b.speed = std::hypot(b.body.pos.x - before.x, b.body.pos.z - before.z) / std::max(dt, 1e-4f);
+        // empurra para longe do jogador (sem atravessar)
+        {
+            float dx = b.body.pos.x - pp.x, dz = b.body.pos.z - pp.z, d2 = dx * dx + dz * dz;
+            if (d2 < 0.8f * 0.8f && std::fabs(b.body.pos.y - pp.y) < 1.5f) {
+                float d = std::sqrt(std::max(d2, 1e-4f)), push = 0.8f - d;
+                b.body.pos.x += dx / d * push; b.body.pos.z += dz / d * push;
+            }
+        }
+        // mira no jogador quando em combate (o corpo gira de forma limitada)
+        if (b.state == 1 && b.sees) {
+            float target = std::atan2(toP.x, toP.z);
+            b.body.yaw = y0 + wrapAngle(target - y0) * (1.0f - std::exp(-9.0f * dt));
+        }
+        b.muzzleWorld = modelPoint(b.body.pos, b.body.yaw, b.anim.muzzleModel());
+
+        // tiro em rajadas
+        if (b.reloadT >= 0.0f) { b.reloadT += dt; if (b.reloadT >= Animator::kReloadTime) { b.mag = kWeaponDefs[b.weapon].mag; b.reloadT = -1.0f; } }
+        if (b.state == 1 && b.sees && b.seeT > 0.45f && playerAlive && b.reloadT < 0.0f) {
+            if (b.mag <= 0) { b.reloadT = 0.0f; b.anim.reload(); }
+            else if (b.pauseT > 0.0f) b.pauseT -= dt;
+            else {
+                if (b.burstLeft <= 0) b.burstLeft = 3 + int(rnd() * 5.0f);
+                if (b.fireCd <= 0.0f) {
+                    botShoot(b, b.body.pos + Vec3(0, b.crouch ? 1.05f : 1.55f, 0), pChest, dist, pl, w);
+                    b.fireCd = 1.0f / (kWeaponDefs[b.weapon].rate * 0.40f);
+                    --b.mag; --b.burstLeft;
+                    if (b.burstLeft <= 0) b.pauseT = 0.5f + 0.9f * rnd();
+                }
+            }
+        }
+        AnimInput ai;
+        ai.armed = true; ai.speed = b.speed * 0.55f; ai.vy = b.body.verticalSpeed(); ai.grounded = b.body.grounded();
+        ai.swimming = b.body.swimming(); ai.crouching = b.crouch; ai.aiming = (b.state == 1 && b.sees) || b.aimHold > 0.0f;
+        b.anim.update(dt, ai);
     }
 }
 

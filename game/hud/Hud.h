@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include "gameplay/Match.h"
 #include "input/TouchControls.h"
 #include "player/Player.h"
@@ -9,11 +10,20 @@ namespace br {
 // HUD de batalha estilo Free Fire (celular deitado): analogico, botao de tiro grande (e um segundo a esquerda), pulo, agachar,
 // recarregar, mira, pegar item, curar, 2 slots de arma, vida/colete, municao, minimapa, bussola, avisos e modo de edicao
 // (botoes moveis). Apenas desenha; a logica fica em Match e TouchControls.
+struct HudBotLabel { float x, y, health01; int id; float scale; };          // nome + vida do bot (posicao na tela)
+struct HudPop { float x, y; int dmg; bool head; float alpha, scale; };      // numero de dano (cabeca vermelho, corpo amarelo)
+struct HudExtras {
+    int scope = 0;           // ScopeType ativo
+    float scopeBlend = 0.0f; // 0..1: quanto da visao pela luneta ja esta valendo
+    std::vector<HudBotLabel> labels;
+    std::vector<HudPop> pops;
+};
+
 class Hud {
 public:
     static void updateVisibility(TouchControls& tc, const Match& m);
     // minimapa: ui.setMinimap ja foi chamado; camHeading = angulo (rad) da camera, 0 = norte (-z), positivo para leste (+x)
-    static void draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& p, const Vec3& playerPos, float camHeading, float fps, float altitude);
+    static void draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& p, const Vec3& playerPos, float camHeading, float fps, float altitude, const HudExtras* ex = nullptr);
 };
 
 }  // namespace br

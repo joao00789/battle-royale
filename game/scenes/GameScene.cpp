@@ -67,6 +67,16 @@ void GameScene::buildMinimap() {
     ui_.setMinimap(minimap_, N);
 }
 
+bool GameScene::project(const Mat4& m, const Vec3& p, float& x, float& y) const {
+    float cx = m.m[0] * p.x + m.m[4] * p.y + m.m[8] * p.z + m.m[12];
+    float cy = m.m[1] * p.x + m.m[5] * p.y + m.m[9] * p.z + m.m[13];
+    float cw = m.m[3] * p.x + m.m[7] * p.y + m.m[11] * p.z + m.m[15];
+    if (cw < 0.2f) return false;
+    x = (cx / cw * 0.5f + 0.5f) * float(width_);
+    y = (1.0f - (cy / cw * 0.5f + 0.5f)) * float(height_);
+    return x > -80.0f && x < float(width_) + 80.0f && y > -80.0f && y < float(height_) + 80.0f;
+}
+
 void GameScene::update(float dt) {
     time_ += dt;
     if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
@@ -81,22 +91,46 @@ void GameScene::update(float dt) {
         adaptTimer_ = 0.0f; adaptCooldown_ = 12.0f; fps_ = 45.0f;
     }
     TouchState in = controls_.consume();
+    if (controls_.settingsOpen()) { Hud::updateVisibility(controls_, match_); return; }   // ajustes abertos: jogo pausado
+    const GameSettings& gs = controls_.settings();
+    match_.aimAssist = float(gs.aimAssist) / 100.0f;
     const bool playing = match_.phase == Phase::Playing || match_.phase == Phase::Dead;
+    const int scope = match_.activeScope();
     const bool aimNow = playing && match_.currentWeapon() != kNoWeapon && (in.fire || match_.scoped);
-    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : (aimNow ? 1.7f : 2.3f)));
-    float wantShoulder = playing ? (aimNow ? 0.62f : 0.50f) : 0.0f;
+    const bool scopeFP = scope >= kScope2x;   // 2x, 4x e AWM: visao pela luneta (primeira pessoa)
+    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : (scopeFP ? 0.05f : (scope == kScopeRedDot ? 1.5f : (aimNow ? 1.7f : 2.3f)))));
+    float wantShoulder = playing ? (scopeFP ? 0.0f : (aimNow ? 0.62f : 0.50f)) : 0.0f;
     float wantEye = !playing ? 1.4f : (player_.swimming() ? 1.3f : (match_.prone ? 0.55f : (match_.crouching ? 1.05f : 1.55f)));
     float kk = 1.0f - std::exp(-6.0f * dt);
     camDist_ += (wantDist - camDist_) * kk;
     shoulder_ += (wantShoulder - shoulder_) * kk;
     eye_ += (wantEye - eye_) * kk;
-    fov_ += ((playing ? (aimNow ? 0.80f : 0.90f) : 1.0f) - fov_) * kk;
+    float wantFov = !playing ? 1.0f : (scope != kScopeNone ? 2.0f * std::atan(std::tan(0.45f) / kScopeMag[scope]) : (aimNow ? 0.80f : 0.90f));
+    fov_ += (wantFov - fov_) * (1.0f - std::exp(-14.0f * dt));
     camera_.setFov(fov_);
     camera_.setDistance(camDist_);
     camera_.setShoulder(shoulder_);
     camera_.setEyeHeight(eye_);
     Vec3 target = match_.phase == Phase::Plane ? match_.planePos : match_.playerPosition(player_);
-    camera_.update(dt, world_, target, in.lookDX / dp_ * 0.0075f, in.lookDY / dp_ * 0.0055f);
+    // olhadinha: camera livre ao redor do personagem (ele nao gira); ao soltar a camera volta para onde estava
+    if (in.peek && !peeking_ && match_.phase == Phase::Playing) { peeking_ = true; returning_ = false; peekYaw_ = camera_.yaw(); peekPitch_ = camera_.pitch(); }
+    if (!in.peek && peeking_) { peeking_ = false; returning_ = true; }
+    if (match_.phase != Phase::Playing) peeking_ = returning_ = false;
+    if (returning_) {
+        if (std::fabs(in.lookDX) + std::fabs(in.lookDY) > 4.0f) returning_ = false;
+        else {
+            float k = 1.0f - std::exp(-16.0f * dt), ey = wrapAngle(peekYaw_ - camera_.yaw());
+            camera_.setYaw(camera_.yaw() + ey * k);
+            camera_.setPitch(camera_.pitch() + (peekPitch_ - camera_.pitch()) * k);
+            if (std::fabs(ey) < 0.01f) returning_ = false;
+        }
+    }
+    // sensibilidade 0-200 por tipo de mira (100 = padrao). Com luneta o giro tambem acompanha o zoom (mesmo movimento do dedo = mesmo movimento na tela)
+    int sk = peeking_ ? kSensPeek : (scope == kScopeAwm ? kSensAwm : scope == kScope4x ? kSens4x : scope == kScope2x ? kSens2x : scope == kScopeRedDot ? kSensRedDot : kSensGeneral);
+    float sens = gs.sensFactor(sk);
+    if (scope != kScopeNone && !peeking_) sens *= std::tan(fov_ * 0.5f) / std::tan(0.45f);
+    camera_.update(dt, world_, target, in.lookDX / dp_ * 0.0075f * sens, in.lookDY / dp_ * 0.0055f * sens);
+    lookRate_ = std::hypot(in.lookDX, in.lookDY) / dp_ / std::max(dt, 1e-4f);
     CameraParams cp = camera_.params();
     CharacterRenderer& ch = renderer_.character();
     Vec3 mm = ch.anim().muzzleModel();
@@ -106,7 +140,11 @@ void GameScene::update(float dt) {
         muzzle = Vec3(cm.m[0] * mm.x + cm.m[4] * mm.y + cm.m[8] * mm.z + cm.m[12], cm.m[1] * mm.x + cm.m[5] * mm.y + cm.m[9] * mm.z + cm.m[13],
                       cm.m[2] * mm.x + cm.m[6] * mm.y + cm.m[10] * mm.z + cm.m[14]);
     }
-    match_.update(dt, in, camera_.yaw(), cp.pos, cp.forward, muzzle, player_, world_);
+    match_.update(dt, in, peeking_ ? peekYaw_ : camera_.yaw(), cp.pos, cp.forward, muzzle, player_, world_);
+    if (match_.assistActive) {   // puxaozinho da mira assistida (fraco se o jogador esta arrastando rapido a camera)
+        float f = lookRate_ > 700.0f ? 0.35f : 1.0f;
+        camera_.addLook(match_.assistYaw * f, match_.assistPitch * f);
+    }
     Animator& an = ch.anim();
     an.update(dt, match_.animInput(player_));
     if (match_.firedNow) an.fire();
@@ -116,14 +154,18 @@ void GameScene::update(float dt) {
 
 void GameScene::render() {
     SceneExtras ex;
-    ex.showPlayer = match_.phase != Phase::Plane;
+    ex.showPlayer = match_.phase != Phase::Plane && !(match_.phase == Phase::Playing && camDist_ < 0.5f);   // luneta: sem o corpo na frente da camera
+    {
+        static const Vec3 tints[6] = {{1.0f, 0.62f, 0.55f}, {0.62f, 0.85f, 1.0f}, {0.75f, 1.0f, 0.62f}, {1.0f, 0.9f, 0.5f}, {0.88f, 0.68f, 1.0f}, {0.7f, 0.7f, 0.74f}};
+        for (const Bot& b : match_.bots) if (b.alive || b.deadT < 5.0f) ex.bots.push_back({b.body.pos, b.body.yaw, &b.anim, tints[b.id % 6]});
+    }
     if (match_.phase == Phase::Plane) { ex.plane = true; ex.planePos = match_.planePos; ex.planeYaw = match_.planeYaw; ex.propAngle = match_.propAngle; }
     else if (match_.phase == Phase::Freefall || match_.phase == Phase::Parachute) {
         // o aviao continua seguindo a rota depois que o jogador pula
         ex.plane = true; ex.planePos = match_.planePos; ex.planeYaw = match_.planeYaw; ex.propAngle = match_.propAngle;
     }
     if (match_.phase == Phase::Parachute) { ex.canopy = match_.canopy; ex.canopyPos = match_.airPos; ex.canopyYaw = match_.airYaw; }
-    static const Vec3 tints[kItemTypeCount] = {{0.95f, 0.60f, 0.25f}, {0.95f, 0.30f, 0.25f}, {0.90f, 0.45f, 0.80f}, {0.98f, 0.88f, 0.30f}, {0.35f, 0.90f, 0.45f}, {0.40f, 0.65f, 1.0f}};
+    static const Vec3 tints[kItemTypeCount] = {{0.95f, 0.60f, 0.25f}, {0.95f, 0.30f, 0.25f}, {0.90f, 0.45f, 0.80f}, {0.55f, 0.30f, 0.95f}, {0.98f, 0.88f, 0.30f}, {0.35f, 0.90f, 0.45f}, {0.40f, 0.65f, 1.0f}};
     for (const LootItem& l : match_.loot) if (!l.taken) ex.loot.push_back({l.pos, tints[l.type]});
     for (const Tracer& t : match_.tracers) ex.tracers.push_back({t.a, t.b});
     const bool playing = match_.phase == Phase::Playing;
@@ -149,7 +191,27 @@ void GameScene::render() {
     }
     float heading = std::atan2(cp.forward.x, -cp.forward.z);
     float alt = match_.phase == Phase::Plane ? match_.planePos.y : match_.altitudeAboveGround(world_);
-    Hud::draw(ui_, controls_, match_, player_, pos, heading, fps_, alt);
+    HudExtras hx;
+    hx.scope = match_.activeScope();
+    hx.scopeBlend = clampf(1.0f - (camDist_ - 0.05f) / 0.7f, 0.0f, 1.0f);
+    {
+        Mat4 proj = Mat4::perspective(cp.fovY, float(width_) / float(height_), cp.nearZ, 500.0f);
+        Mat4 vp = proj * cp.view;
+        float sx, sy;
+        if (playing) {
+            for (const Bot& b : match_.bots) {
+                if (!b.alive) continue;
+                float dx = b.body.pos.x - cp.pos.x, dz = b.body.pos.z - cp.pos.z, d = std::hypot(dx, dz);
+                if (d > 90.0f) continue;
+                if (project(vp, b.body.pos + Vec3(0, b.headY() + 0.42f, 0), sx, sy)) hx.labels.push_back({sx, sy, b.health / 100.0f, b.id, clampf(26.0f / std::max(d, 6.0f), 0.55f, 1.0f)});
+            }
+            for (const DamagePop& p : match_.pops) {
+                float age = 1.0f - p.life / 0.95f;
+                if (project(vp, p.pos + Vec3(0, age * 0.9f, 0), sx, sy)) hx.pops.push_back({sx + p.dx * 60.0f * dp_, sy, p.dmg, p.head, clampf(p.life * 3.0f, 0.0f, 1.0f), (p.head ? 1.25f : 1.0f) * (1.0f + 0.35f * std::max(0.0f, 1.0f - age * 6.0f))});
+            }
+        }
+    }
+    Hud::draw(ui_, controls_, match_, player_, pos, heading, fps_, alt, &hx);
     ui_.end();
 }
 

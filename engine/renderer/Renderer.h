@@ -25,6 +25,8 @@ struct SceneExtras {
     std::vector<Loot> loot;
     struct Beam { Vec3 a, b; };
     std::vector<Beam> tracers;
+    struct Bot { Vec3 pos; float yaw; const Animator* anim; Vec3 tint; };   // bots (cada um com o proprio esqueleto)
+    std::vector<Bot> bots;
 };
 
 class Renderer {
