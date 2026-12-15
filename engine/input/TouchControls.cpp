@@ -14,6 +14,7 @@ const HudButtonCfg kDefault[kBtnCount] = {
     {0.085f, 0.40f, 30.0f},  // tiro esquerdo (segundo botao, como no Free Fire)
     {0.950f, 0.38f, 30.0f},  // pulo
     {0.765f, 0.86f, 26.0f},  // agachar
+    {0.885f, 0.915f, 21.0f}, // deitar
     {0.650f, 0.86f, 24.0f},  // recarregar
     {0.775f, 0.50f, 26.0f},  // mira (scope)
     {0.560f, 0.60f, 28.0f},  // pegar item
@@ -91,6 +92,7 @@ void TouchControls::press(int b) {
     switch (b) {
         case kBtnJump: qJump_ = true; break;
         case kBtnCrouch: qCrouch_ = true; break;
+        case kBtnProne: qProne_ = true; break;
         case kBtnReload: qReload_ = true; break;
         case kBtnScope: qScope_ = true; break;
         case kBtnPickup: qPickup_ = true; break;
@@ -186,10 +188,10 @@ TouchState TouchControls::consume() {
         s.lookDX = lookDX_; s.lookDY = lookDY_;
         s.jump = qJump_; s.jumpHeld = held_[kBtnJump];
         s.fire = held_[kBtnFire] || held_[kBtnFire2];
-        s.crouch = qCrouch_; s.reload = qReload_; s.scope = qScope_; s.pickup = qPickup_; s.heal = qHeal_; s.slot = qSlot_;
+        s.crouch = qCrouch_; s.prone = qProne_; s.reload = qReload_; s.scope = qScope_; s.pickup = qPickup_; s.heal = qHeal_; s.slot = qSlot_;
     }
     lookDX_ = lookDY_ = 0;
-    qJump_ = qCrouch_ = qReload_ = qScope_ = qPickup_ = qHeal_ = false;
+    qJump_ = qCrouch_ = qProne_ = qReload_ = qScope_ = qPickup_ = qHeal_ = false;
     qSlot_ = -1;
     return s;
 }

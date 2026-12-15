@@ -32,6 +32,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     tc.setVisible(kBtnFire2, play && armed);
     tc.setVisible(kBtnJump, m.phase != Phase::Dead && m.phase != Phase::Parachute);
     tc.setVisible(kBtnCrouch, play);
+    tc.setVisible(kBtnProne, play);
     tc.setVisible(kBtnReload, play && armed);
     tc.setVisible(kBtnScope, play && armed);
     tc.setVisible(kBtnPickup, play && m.nearLoot >= 0);
@@ -145,6 +146,12 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
                 break;
             }
             case kBtnCrouch: roundButton(ui, x, y, r, Color{1, 1, 1, (m.crouching ? 0.45f : 0.22f) * dim}, held, sel); ui.chevronDown(x, y, r * 0.9f, Color{1, 1, 1, 0.95f}); break;
+            case kBtnProne: {
+                roundButton(ui, x, y, r, Color{1, 1, 1, (m.prone ? 0.45f : 0.22f) * dim}, held, sel);
+                ui.rrect(x - r * 0.55f, y - r * 0.08f, r * 0.85f, r * 0.26f, r * 0.12f, Color{1, 1, 1, 0.95f});   // corpo deitado
+                ui.disc(x + r * 0.50f, y + r * 0.02f, r * 0.17f, Color{1, 1, 1, 0.95f});                          // cabeca
+                break;
+            }
             case kBtnReload: {
                 roundButton(ui, x, y, r, Color{1, 1, 1, 0.22f * dim}, held, sel);
                 if (m.reloading()) ui.disc(x, y, r * 0.78f, Color{1, 0.8f, 0.2f, 0.9f}, 0.10f);
@@ -213,7 +220,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
         }
         ui.text(W * 0.5f, 102 * d, 13 * d, "Arraste os botões (inclusive o de tiro) · toque num botão e use - / + para o tamanho", Color{1, 1, 1, 0.95f}, 1);
         if (tc.selected() >= 0) {
-            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD"};
+            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD"};
             char b[64]; std::snprintf(b, sizeof b, "Selecionado: %s (raio %d dp)", nm[tc.selected()], int(tc.config(tc.selected()).sizeDp + 0.5f));
             ui.text(W * 0.5f, 120 * d, 13 * d, b, Color{1, 0.9f, 0.4f, 1}, 1);
         }

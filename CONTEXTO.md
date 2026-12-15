@@ -44,3 +44,9 @@
 - ARMAS/ITENS: Pistola, Fuzil, Submetralhadora; municao/recarga (2 s); tiro por raio (terreno, arvores, pedras, paredes) com traco; 3 itens por casa (armas, municao, kit medico, colete) pegos pelo botao PEGAR. Comeca com pistola. NAO HA inimigos/bots/rede (abates e vivos sao so contadores).
 - Testes novos: [9] voo, [10] itens, [11] tiro/recarga, [12] animacao. Harness: `POSES=1` (folha de poses), `HUD=1` (capturas do HUD).
 - Android (NDK) e FPS em aparelho NAO testados.
+
+## v0.5.1 (2026-12-14) — agachar / deitar / pulo refeitos
+- Agachar: coxa 66 graus, joelho ~95 graus, quadril baixo e para tras, tronco inclinado e cabeca erguida (pes sob o quadril). Deitar (de bruços): corpo horizontal, maos a frente (IK), rasteja alternando bracos/pernas; armado: arma a frente da cabeca, cano nivelado.
+- Nova postura em `Match` (`stance` 0 em pe/1 agachado/2 deitado): a troca passa por todos os niveis (0,3 s cada) e o Animator mistura mais devagar (transicao visivel). Botao DEITAR no HUD (`kBtnProne`, movel como os outros). Pular de agachado/deitado levanta primeiro. Velocidade: agachado 55%, deitado 25%.
+- Pulo: decolagem -> subida (joelhos recolhidos, bracos a frente) -> descida (pernas esticam, bracos abertos) -> amortecimento no pouso proporcional a velocidade da queda.
+- Bug corrigido: `Pose::useIk` nao era zerado entre animacoes (maos presas na cabeca depois de deitar).

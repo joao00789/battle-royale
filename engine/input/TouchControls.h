@@ -4,7 +4,7 @@
 namespace br {
 
 // Botoes do HUD (estilo Free Fire). Todos (menos kEdit) podem ser movidos e redimensionados no modo de edicao.
-enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit, kBtnCount };
+enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnProne, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit, kBtnCount };
 
 struct TouchState {
     float moveX = 0, moveY = 0;    // analogico: x direita, y frente (-1..1)
@@ -13,6 +13,7 @@ struct TouchState {
     bool jumpHeld = false;
     bool fire = false;             // qualquer botao de tiro segurado
     bool crouch = false;           // borda: alterna agachar
+    bool prone = false;            // borda: alterna deitar
     bool reload = false;           // borda
     bool scope = false;            // borda: alterna mira
     bool pickup = false;           // borda
@@ -84,7 +85,7 @@ private:
     float homeX_ = 0, homeY_ = 0, baseX_ = 0, baseY_ = 0, knobX_ = 0, knobY_ = 0;
     bool joyActive_ = false, editing_ = false;
     float joyVX_ = 0, joyVY_ = 0, lookDX_ = 0, lookDY_ = 0;
-    bool qJump_ = false, qCrouch_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false;
+    bool qJump_ = false, qCrouch_ = false, qProne_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false;
     int qSlot_ = -1;
 };
 

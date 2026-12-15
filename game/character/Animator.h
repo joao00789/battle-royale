@@ -15,6 +15,7 @@ struct AnimInput {
     bool grounded = true;
     bool swimming = false;
     bool crouching = false;
+    bool prone = false;       // deitado (de bruços)
     bool armed = false;       // segurando arma
     bool aiming = false;      // mirando / atirando (arma levantada)
     bool inPlane = false;     // sentado no aviao
@@ -54,14 +55,15 @@ public:
     static constexpr float kReloadTime = 2.0f;
 
 private:
-    struct Pose { Quat q[kBoneCount]; Vec3 hips; Quat foot[2]; };
+    struct Pose { Quat q[kBoneCount]; Vec3 hips; Quat foot[2]; bool useIk[2] = {false, false}; Vec3 ikT[2]; };
     void buildTarget(const AnimInput& in, Pose& p);
     void evaluate(bool ik);
     Pose cur_, target_;
     Mat4 skin_[kBoneCount];
     Mat4 weapon_;
     float time_ = 0.0f, phase_ = 0.0f, aimK_ = 0.0f, recoil_ = 0.0f, reloadT_ = -1.0f, hitK_ = 0.0f, emoteT_ = 0.0f;
-    float airT_ = 0.0f;
+    float airT_ = 0.0f, landK_ = 0.0f, minVy_ = 0.0f, proneK_ = 0.0f, stanceT_ = 0.0f;
+    bool wasGrounded_ = true, lastCrouch_ = false, lastProne_ = false;
     int emote_ = kNoEmote;
     bool weaponVisible_ = false, first_ = true;
     AnimInput in_;

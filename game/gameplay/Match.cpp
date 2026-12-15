@@ -107,6 +107,7 @@ AnimInput Match::animInput(const Player& p) const {
             a.grounded = grounded_;
             a.swimming = swimming_;
             a.crouching = crouching;
+            a.prone = prone;
             a.aiming = aimTimer_ > 0.0f || scoped;
             break;
     }
@@ -181,16 +182,22 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
 }
 
 void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world) {
-    if (in.crouch) crouching = !crouching;
+    if (in.crouch) stanceGoal_ = stance == 1 ? 0 : 1;
+    if (in.prone) stanceGoal_ = stance == 2 ? 0 : 2;
+    bool jumpPressed = in.jump;
+    if (stance > 0 && jumpPressed) { stanceGoal_ = 0; jumpPressed = false; }   // pular de agachado/deitado: levanta primeiro
+    stanceTimer_ -= dt;
+    if (stance != stanceGoal_ && stanceTimer_ <= 0.0f) { stance += stanceGoal_ > stance ? 1 : -1; stanceTimer_ = 0.30f; }
+    crouching = stance == 1; prone = stance == 2;
     if (in.scope) scoped = !scoped;
     // a arma mira para onde a camera olha enquanto atira/mira
     bool aiming = (in.fire && currentWeapon() != kNoWeapon) || scoped;
     if (aiming) aimTimer_ = 2.5f; else aimTimer_ = std::max(0.0f, aimTimer_ - dt);
-    player.speedScale = crouching ? 0.55f : (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon ? 0.8f : 1.0f);
+    player.speedScale = prone ? 0.25f : crouching ? 0.55f : (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon ? 0.8f : 1.0f);
     float mag01 = std::min(1.0f, std::hypot(in.moveX, in.moveY));
-    bool run = mag01 > 0.88f && !crouching && !(in.fire);
+    bool run = mag01 > 0.88f && stance == 0 && !(in.fire);
     Vec3 before = player.pos;
-    player.update(dt, in.moveX, in.moveY, camYaw, in.jump || in.jumpHeld, run, world);
+    player.update(dt, in.moveX, in.moveY, camYaw, (jumpPressed || (in.jumpHeld && stance == 0)), run, world);
     if (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon && !player.swimming()) {
         float target = std::atan2(-std::sin(camYaw), -std::cos(camYaw));
         player.yaw += wrapAngle(target - player.yaw) * (1.0f - std::exp(-16.0f * dt));
@@ -199,7 +206,7 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
     vy_ = player.verticalSpeed();
     grounded_ = player.grounded();
     swimming_ = player.swimming();
-    if (swimming_) crouching = false;
+    if (swimming_) { stance = stanceGoal_ = 0; crouching = prone = false; }
 
     // troca de arma / curar
     if (in.slot >= 0 && in.slot < 2 && weapon[in.slot] != kNoWeapon && in.slot != current) { current = in.slot; reloadT_ = -1.0f; }

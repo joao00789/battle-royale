@@ -49,6 +49,7 @@ void Animator::buildTarget(const AnimInput& in, Pose& p) {
     for (int i = 0; i < kBoneCount; ++i) p.q[i] = Quat{};
     p.hips = Vec3(0, 0, 0);
     p.foot[0] = p.foot[1] = Quat{};
+    p.useIk[0] = p.useIk[1] = false;
     const float t = time_, ph = phase_;
     auto arms = [&](float fwdL, float fwdR, float outL, float outR, float flexL, float flexR) {
         p.q[kUArmL] = armQ(1, Vec3(outL, -std::cos(fwdL), std::sin(fwdL)));
@@ -132,17 +133,19 @@ void Animator::buildTarget(const AnimInput& in, Pose& p) {
         return;
     }
     if (!in.grounded) {
-        if (in.vy > 0.5f) {  // subindo
-            legs(0.75f, -0.2f, 1.2f, 0.8f, 0.07f);
-            arms(-0.1f, -0.1f, 0.9f, 0.9f, 0.25f, 0.25f);
-            p.q[kUArmL] = armQ(1, Vec3(0.8f, 0.7f, 0.25f)); p.q[kUArmR] = armQ(-1, Vec3(-0.8f, 0.7f, 0.25f));
-            p.q[kSpine] = rx(0.08f);
-        } else {             // caindo
-            legs(0.30f, -0.12f, 0.45f, 0.25f, 0.1f);
-            p.q[kUArmL] = armQ(1, Vec3(1.0f, 0.05f, 0.1f)); p.q[kUArmR] = armQ(-1, Vec3(-1.0f, 0.05f, 0.1f));
-            p.q[kFArmL] = foreQ(1, 0.25f); p.q[kFArmR] = foreQ(-1, 0.25f);
-            p.q[kSpine] = rx(0.04f);
-        }
+        // pulo: decolagem (pernas esticadas) -> subida (joelhos recolhidos, bracos para cima) -> descida (pernas esticando, bracos abertos)
+        float w = smoothstepf(2.5f, -3.0f, in.vy);          // 0 = subindo, 1 = caindo
+        float tuck = smoothstepf(0.0f, 0.22f, airT_);        // recolhe depois da decolagem
+        float thR = lerpf(0.15f + 0.6f * tuck, 0.40f, w), thL = lerpf(0.30f + 0.55f * tuck, 0.05f, w);
+        float knR = lerpf(0.25f + 1.25f * tuck, 0.45f, w), knL = lerpf(0.30f + 1.0f * tuck, 0.25f, w);
+        legs(thL, thR, knL, knR, 0.08f);
+        p.foot[0] = p.foot[1] = rx(lerpf(-0.5f, -0.1f, w));  // ponta dos pes para baixo ao subir
+        p.q[kUArmL] = armQ(1, Vec3(lerpf(0.75f, 1.0f, w), lerpf(0.40f, 0.15f, w), lerpf(0.35f, 0.05f, w)));
+        p.q[kUArmR] = armQ(-1, Vec3(-lerpf(0.75f, 1.0f, w), lerpf(0.40f, 0.15f, w), lerpf(0.35f, 0.05f, w)));
+        p.q[kFArmL] = foreQ(1, lerpf(0.3f, 0.2f, w)); p.q[kFArmR] = foreQ(-1, lerpf(0.3f, 0.2f, w));
+        p.q[kSpine] = rx(lerpf(0.14f, 0.0f, w));
+        p.q[kHead] = rx(-0.08f);
+        p.hips = Vec3(0, lerpf(0.0f, 0.0f, w), 0);
         return;
     }
 
@@ -153,15 +156,36 @@ void Animator::buildTarget(const AnimInput& in, Pose& p) {
     const float run = smoothstepf(3.2f, 4.2f, sp);
     const float breath = std::sin(t * 1.7f);
 
+    // aterrissagem: amortece (agacha rapido e levanta), proporcional a velocidade da queda
+    const float land = landK_;
+    auto crouchPose = [&](float k, float swing) {   // k = 0 em pe, 1 agachado fundo
+        // pe sob o quadril: coxa 66 graus a frente, joelho 95 graus, quadril para tras, tronco inclinado, cabeca erguida
+        float a = lerpf(0.0f, 1.15f, k), kn = lerpf(0.0f, 1.65f, k);
+        legs(a + swing, a - swing, kn - 0.35f * std::max(0.0f, std::cos(ph)) * mv * k, kn - 0.35f * std::max(0.0f, -std::cos(ph)) * mv * k, lerpf(0.03f, 0.13f, k));
+        p.hips = Vec3(0, -0.139f * k, -0.10f * k);
+        p.q[kSpine] = rx(0.34f * k);
+        p.q[kChest] = rx(0.12f * k);
+        p.q[kHead] = rx(-0.42f * k);
+    };
+    if (in.prone) {
+        float mvp = smoothstepf(0.05f, 0.5f, sp), cw = std::sin(ph) * mvp;
+        p.q[kHips] = rx(1.5708f);
+        p.hips = Vec3(0, -0.372f, 0.0f);
+        p.q[kSpine] = rx(-0.30f); p.q[kChest] = rx(-0.25f);
+        p.q[kHead] = rx(-0.85f);
+        legs(-0.05f + 0.25f * cw, -0.05f - 0.25f * cw, 0.12f + 0.6f * std::max(0.0f, cw), 0.12f + 0.6f * std::max(0.0f, -cw), 0.10f);
+        p.foot[0] = p.foot[1] = rx(-1.0f);
+        // bracos: maos a frente da cabeca, puxando alternadamente ao rastejar (IK no referencial do peito: y = para frente, z = para o chao)
+        p.useIk[0] = p.useIk[1] = true;
+        p.ikT[0] = Vec3(0.14f, 0.28f + 0.07f * cw, 0.07f);
+        p.ikT[1] = Vec3(-0.14f, 0.28f - 0.07f * cw, 0.07f);
+        return;
+    }
     if (in.crouching) {
-        float amp = (0.18f + 0.1f * A) * mv;
-        float sL = std::sin(ph) * amp, sR = -sL;
-        p.hips = Vec3(0, -0.15f, 0);
-        p.q[kSpine] = rx(0.26f);
-        p.q[kHead] = rx(-0.2f);
-        legs(1.0f + sL, 1.0f + sR, 1.9f - 0.3f * std::max(0.0f, std::cos(ph)) * mv, 1.9f + 0.3f * std::min(0.0f, std::cos(ph)) * mv, 0.06f);
-        p.foot[0] = p.foot[1] = rx(-0.3f);
-        arms(0.25f - sL, 0.25f - sR, 0.16f, 0.16f, 0.9f, 0.9f);
+        float amp = (0.14f + 0.08f * A) * mv;
+        crouchPose(1.0f, std::sin(ph) * amp);
+        p.hips.y += -0.01f * std::fabs(std::sin(ph)) * mv;
+        arms(0.35f - std::sin(ph) * amp, 0.35f + std::sin(ph) * amp, 0.18f, 0.18f, 0.95f, 0.95f);
         return;
     }
 
@@ -177,6 +201,15 @@ void Animator::buildTarget(const AnimInput& in, Pose& p) {
     p.q[kSpine] = qmul(rx(0.03f + 0.20f * run + 0.1f * A * mv + 0.012f * breath * (1.0f - mv)), ry(-0.14f * std::sin(ph) * A * mv));
     p.q[kHead] = qmul(ry(0.04f * std::sin(t * 0.5f) * (1.0f - mv)), rx(-0.05f - 0.08f * run));
 
+    if (land > 0.02f) {   // amortecimento do pouso sobre a pose normal
+        float k = land;
+        float a = 1.0f * k, kn = 1.5f * k;
+        legs(a, a, kn, kn, 0.1f);
+        p.hips = Vec3(0, -0.12f * k, -0.08f * k);
+        p.q[kSpine] = rx(0.3f * k);
+        p.q[kHead] = rx(-0.3f * k);
+        arms(0.5f * k, 0.5f * k, 0.3f, 0.3f, 0.6f * k + 0.2f, 0.6f * k + 0.2f);
+    }
     if (emote_ == kWave && mv < 0.1f && !in.armed) {
         float e = smoothstepf(0.0f, 0.35f, emoteT_);
         p.q[kUArmR] = qnlerp(p.q[kUArmR], armQ(-1, Vec3(-0.5f, 1.0f, 0.05f)), e);
@@ -204,9 +237,21 @@ void Animator::update(float dt, const AnimInput& in) {
     }
     float rate = 0.0f;
     if (in.swimming) rate = in.speed > 0.35f ? 4.2f + in.speed * 0.8f : 0.0f;
+    else if (in.prone) rate = in.speed * 5.0f;
     else if (in.crouching) rate = in.speed * 2.6f;
     else rate = in.speed * 2.3f;
     phase_ += dt * rate;
+    // pulo / pouso
+    if (!in.grounded && !in.swimming) { airT_ += dt; minVy_ = std::min(minVy_, in.vy); wasGrounded_ = false; }
+    else {
+        if (!wasGrounded_ && !in.swimming) landK_ = clampf(-minVy_ / 9.0f, 0.35f, 1.0f);
+        wasGrounded_ = true; airT_ = 0.0f; minVy_ = 0.0f;
+    }
+    landK_ *= std::exp(-dt * 7.0f);
+    proneK_ += ((in.prone && weaponVisible_ ? 1.0f : 0.0f) - proneK_) * (1.0f - std::exp(-dt * 9.0f));
+    if (in.crouching != lastCrouch_ || in.prone != lastProne_) stanceT_ = 0.45f;   // troca de postura: mistura mais lenta (transicao visivel)
+    lastCrouch_ = in.crouching; lastProne_ = in.prone;
+    stanceT_ = std::max(0.0f, stanceT_ - dt);
     if (phase_ > 1000.0f) phase_ -= 1000.0f * 1.0f;
 
     weaponVisible_ = in.armed && !(in.swimming || in.freefall || in.parachute || in.inPlane || in.dead);
@@ -217,11 +262,12 @@ void Animator::update(float dt, const AnimInput& in) {
     if (reloadT_ >= 0.0f) { reloadT_ += dt; if (reloadT_ >= kReloadTime || !weaponVisible_) reloadT_ = -1.0f; }
 
     buildTarget(in, target_);
-    float k = in.dead ? 4.0f : (in.freefall || in.parachute ? 7.0f : 14.0f);
+    float k = in.dead ? 4.0f : (in.freefall || in.parachute ? 7.0f : (stanceT_ > 0.0f ? 7.5f : 14.0f));
     float a = first_ ? 1.0f : 1.0f - std::exp(-dt * k);
     first_ = false;
     for (int i = 0; i < kBoneCount; ++i) cur_.q[i] = qnlerp(cur_.q[i], target_.q[i], a);
     cur_.hips = lerp(cur_.hips, target_.hips, a);
+    for (int i = 0; i < 2; ++i) { cur_.useIk[i] = target_.useIk[i]; cur_.ikT[i] = lerp(cur_.ikT[i], target_.ikT[i], a); }
     cur_.foot[0] = qnlerp(cur_.foot[0], target_.foot[0], a);
     cur_.foot[1] = qnlerp(cur_.foot[1], target_.foot[1], a);
     evaluate(weaponVisible_);
@@ -251,7 +297,16 @@ void Animator::evaluate(bool ik) {
         Quat fq = qmul(qmul(ry(0.25f * (1.0f - aim)), rx(0.6f * (1.0f - aim) - 0.09f * recoil_)), rz(0.0f));
         float rl = reloadProgress();
         if (reloadT_ >= 0.0f) { fq = qmul(fq, qmul(rx(-0.35f * std::sin(rl * kPiF)), rz(0.3f * std::sin(rl * kPiF)))); }
+        // deitado: arma a frente da cabeca, apontando para frente (eixo y do peito)
+        fp = lerp(fp, Vec3(-0.03f, 0.14f + 0.27f, 0.05f), proneK_);
+        fq = qnlerp(fq, rx(-1.5708f), proneK_);
         Quat Wr = qmul(w[kChest].r, fq);
+        {   // nivela o cano com o horizonte (o tronco inclinado agachado/deitado nao deve apontar a arma para o chao)
+            Vec3 f = qrot(Wr, Vec3(0, 0, 1));
+            Vec3 flat = normalize(Vec3(f.x, 0.0f, f.z));
+            float lv = std::fmax(aim * 0.85f, proneK_);
+            Wr = qmul(qnlerp(Quat{}, qfromTo(f, flat), lv), Wr);
+        }
         Vec3 Wp = w[kChest].p + qrot(w[kChest].r, fp - kJoint[kChest]);
         auto toW = [&](const Vec3& l) { return Wp + qrot(Wr, l); };
         Vec3 gripR = toW(Vec3(0.0f, -0.05f, -0.035f));
@@ -284,8 +339,20 @@ void Animator::evaluate(bool ik) {
         }
         weapon_ = qmat(Wr, Wp);
     } else {
-        child(kUArmL); child(kFArmL); child(kHandL);
-        child(kUArmR); child(kFArmR); child(kHandR);
+        for (int s = 1; s >= -1; s -= 2) {
+            int ua = idx(s, kUArmL, kUArmR), fa = ua + 1, ha = ua + 2, si = s > 0 ? 0 : 1;
+            if (!p.useIk[si]) { child(ua); child(fa); child(ha); continue; }
+            Vec3 S = w[kChest].p + qrot(w[kChest].r, kJoint[ua] - kJoint[kChest]);
+            float L1 = length(kJoint[fa] - kJoint[ua]), L2 = length(kJoint[ha] - kJoint[fa]);
+            Vec3 tgt = w[kChest].p + qrot(w[kChest].r, p.ikT[si]);
+            Vec3 d = tgt - S; float dist = clampf(length(d), 0.06f, (L1 + L2) * 0.995f); Vec3 dir = normalize(d);
+            float a = (L1 * L1 - L2 * L2 + dist * dist) / (2.0f * dist), h = std::sqrt(std::fmax(0.0f, L1 * L1 - a * a));
+            Vec3 pole = qrot(w[kChest].r, Vec3(float(s) * 1.0f, -0.2f, 0.4f));   // cotovelo para fora
+            pole = normalize(pole - dir * dot(pole, dir));
+            Vec3 elbow = S + dir * a + pole * h, wrist = S + dir * dist;
+            Quat ru = qfromTo(Vec3(float(s), 0, 0), elbow - S), rf = qfromTo(Vec3(float(s), 0, 0), wrist - elbow);
+            w[ua] = {ru, S}; w[fa] = {rf, elbow}; w[ha] = {rf, wrist};
+        }
     }
     for (int s = 1; s >= -1; s -= 2) {
         int th = idx(s, kThighL, kThighR), sh = th + 1, ft = th + 2;

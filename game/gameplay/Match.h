@@ -41,7 +41,8 @@ public:
     float health = 100.0f, armor = 0.0f, damageFlash = 0.0f, hitMarker = 0.0f;
     int kills = 0, alive = 1, medkits = 1;
     int weapon[2] = {kPistol, kNoWeapon}, mag[2] = {12, 0}, current = 0, reserve = 36;
-    bool crouching = false, scoped = false;
+    bool crouching = false, prone = false, scoped = false;
+    int stance = 0;   // 0 em pe, 1 agachado, 2 deitado (a troca passa por todos os niveis)
     std::vector<LootItem> loot;
     std::vector<Tracer> tracers;
     std::vector<FeedLine> feed;
@@ -62,6 +63,7 @@ private:
     void leavePlane(const Vec3& camForward);
     void playing(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
     Vec3 planeStart_, planeEnd_;
+    int stanceGoal_ = 0; float stanceTimer_ = 0.0f;
     float planeT_ = 0.0f, cooldown_ = 0.0f, reloadT_ = -1.0f, aimTimer_ = 0.0f, freefallT_ = 0.0f, speed_ = 0.0f, vy_ = 0.0f;
     bool grounded_ = true, swimming_ = false;
     Vec3 lastPos_;

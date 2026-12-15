@@ -142,6 +142,11 @@ int main(int argc, char** argv) {
         defs.push_back({"run", mk(4.2f), 0, false, false});
         { AnimInput a = mk(0); a.crouching = true; defs.push_back({"crouch", a, 0, false, false}); }
         { AnimInput a = mk(1.6f); a.crouching = true; defs.push_back({"crouchwalk", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.prone = true; defs.push_back({"prone", a, 0, false, false}); }
+        { AnimInput a = mk(0.8f); a.prone = true; defs.push_back({"pronecrawl", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.prone = true; a.armed = true; a.aiming = true; defs.push_back({"proneaim", a, 0, false, false}); }
+        { AnimInput a = mk(0); a.crouching = true; a.armed = true; a.aiming = true; defs.push_back({"crouchaim", a, 0, false, false}); }
+        { AnimInput a = mk(2, false); a.vy = 1.0f; defs.push_back({"jumptop", a, 0, false, false}); }
         { AnimInput a = mk(2, false); a.vy = 4; defs.push_back({"jump", a, 0, false, false}); }
         { AnimInput a = mk(2, false); a.vy = -6; defs.push_back({"fall", a, 0, false, false}); }
         { AnimInput a = mk(2.8f); a.swimming = true; defs.push_back({"swim", a, 0, false, false}); }
