@@ -8,6 +8,7 @@
 #include "player/Player.h"
 #include "core/Assets.h"
 #include "input/TouchControls.h"
+#include "lobby/Profile.h"
 #include <chrono>
 #include "world/World.h"
 #include "world/HouseSpec.h"
@@ -417,16 +418,57 @@ int main() {
         int awm = tc.rowValue(4);
         tc.onDown(4, rows[5].plusX, rows[5].ty); tc.onUp(4);                      // olhadinha +5
         int peek = tc.rowValue(5);
-        tc.onDown(5, rows[6].tx0 + (rows[6].tx1 - rows[6].tx0) * 0.4f, rows[6].ty); tc.onUp(5);   // mira assistida -> 40
-        int assist = tc.rowValue(6);
         const auto& pb = tc.panelButtons();
         tc.onDown(6, pb[0].x + 5, pb[0].y + 5); tc.onUp(6);   // salvar e fechar
         bool closed = !tc.settingsOpen();
         TouchControls tc2; tc2.setScreen(1280, 720, 1.6f); tc2.loadLayout();
-        std::printf("[17] ajustes: abriu=%d (jogo recebe entrada vazia=%d) | geral 150=%d, maximo=%d, minimo=%d | AWM=%d olhadinha=%d assistida=%d | fechou=%d | recarregado do arquivo: geral=%d AWM=%d olhadinha=%d assistida=%d\n",
-                    int(opened), int(idle.moveX == 0 && !idle.fire), v150, vMax, vMin, awm, peek, assist, int(closed), tc2.settings().sens[0], tc2.settings().sens[4], tc2.settings().sens[5], tc2.settings().aimAssist);
-        CHECK(opened && v150 == 150 && vMax == 200 && vMin == 0 && awm >= 58 && awm <= 62 && peek == 105 && assist >= 38 && assist <= 42 && closed, "tela de ajustes");
-        CHECK(tc2.settings().sens[4] == awm && tc2.settings().sens[5] == peek && tc2.settings().aimAssist == assist && tc2.settings().sens[0] == 0, "persistencia dos ajustes");
+        std::printf("[17] ajustes: abriu=%d (jogo recebe entrada vazia=%d) | geral 150=%d, maximo=%d, minimo=%d | AWM=%d olhadinha=%d | fechou=%d | recarregado do arquivo: geral=%d AWM=%d olhadinha=%d\n",
+                    int(opened), int(idle.moveX == 0 && !idle.fire), v150, vMax, vMin, awm, peek, int(closed), tc2.settings().sens[0], tc2.settings().sens[4], tc2.settings().sens[5]);
+        CHECK(opened && v150 == 150 && vMax == 200 && vMin == 0 && awm >= 58 && awm <= 62 && peek == 105 && closed, "tela de ajustes");
+        CHECK(tc2.settings().sens[4] == awm && tc2.settings().sens[5] == peek && tc2.settings().sens[0] == 0, "persistencia dos ajustes");
+    }
+    {   // [18] mira vermelha perto do inimigo, perfil e toques do lobby
+        Match m; m.init(w, true); Player pl; Vec3 sp = w.demoCenter(); sp.y = w.groundHeight(sp.x, sp.z); pl.reset(sp);
+        m.phase = Phase::Playing; m.spawnBots(sp, w); m.botsFrozen = true;
+        for (size_t i = 1; i < m.bots.size(); ++i) { m.bots[i].alive = false; m.bots[i].respawnT = 1e9f; }
+        Vec3 eye = pl.pos + Vec3(0, 1.6f, 0), spot; bool found = false;
+        for (int i = 0; i < 72 && !found; ++i) {
+            float a = i * 0.0873f; Vec3 p2 = pl.pos + Vec3(std::sin(a) * 25.0f, 0, std::cos(a) * 25.0f);
+            float h = w.terrainHeight(p2.x, p2.z); if (!(h > 1.5f && w.waterDistance(p2.x, p2.z, h) > 4.0f)) continue;
+            p2.y = w.groundHeight(p2.x, p2.z); Vec3 hit; Vec3 d = normalize(p2 + Vec3(0, 1.0f, 0) - eye);
+            if (raycastWorld(w, eye, d, length(p2 + Vec3(0, 1.0f, 0) - eye) - 0.3f, hit)) continue;
+            spot = p2; found = true;
+        }
+        m.bots[0].body.reset(spot); m.bots[0].alive = true;
+        Vec3 chest = spot + Vec3(0, 1.25f, 0), v = chest - eye;
+        float yaw = std::atan2(-v.x, -v.z), pitch = -std::asin(v.y / length(v));
+        auto fw = [&](float dy) { return Vec3(-std::cos(pitch) * std::sin(yaw + dy), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw + dy)); };
+        auto redAt = [&](float dy) { m.update(1 / 60.f, TouchState(), 0, eye, fw(dy), eye, pl, w); return m.crosshairRed; };
+        bool onTarget = redAt(0.0f), near = redAt(0.04f), far = redAt(0.30f);
+        std::printf("[18] mira vermelha: em cima do inimigo=%d, 2.3 graus ao lado=%d, 17 graus ao lado=%d (esperado 1,1,0)\n", int(onTarget), int(near), int(far));
+        CHECK(onTarget && near && !far, "mira vermelha");
+        std::system("mkdir -p /tmp/br_test_profile && rm -f /tmp/br_test_profile/profile.txt");
+        assets::setWritableDir("/tmp/br_test_profile");
+        Profile p; p.onKill(false); p.onKill(true); p.onDeath(); p.onMatchEnd(); p.loadout[0] = 2; p.loadout[1] = -1; p.mode = 2; p.save();
+        Profile q; q.load();
+        std::printf("[18b] perfil: xp=%d nivel=%d moedas=%d abates=%d cabecas=%d mortes=%d partidas=%d arma1=%d arma2=%d modo=%d (%d bots)\n", q.xp, q.level(), q.coins, q.kills, q.headshots, q.deaths, q.matches, q.loadout[0], q.loadout[1], q.mode, Profile::modeBots(q.mode));
+        CHECK(q.xp == 10 + 15 + 25 && q.kills == 2 && q.headshots == 1 && q.deaths == 1 && q.matches == 1 && q.loadout[0] == 2 && q.loadout[1] == -1 && q.mode == 2 && Profile::modeBots(2) == 10, "perfil");
+        // match com as armas do lobby
+        Match m2; m2.initWithLoadout(w, kSmg, kAwm, 3);
+        CHECK(m2.weapon[0] == kSmg && m2.weapon[1] == kAwm && m2.mag[0] == 25 && m2.mag[1] == 5 && m2.botCount == 3, "loadout do lobby");
+        // toques do lobby: tap simples vira evento, arrasto nao
+        TouchControls tc; tc.setScreen(1280, 720, 1.6f); tc.setLobbyMode(true);
+        tc.onDown(1, 100, 100); tc.onUp(1);
+        tc.onDown(2, 300, 300); tc.onMove(2, 380, 300); tc.onUp(2);
+        float tx, ty; bool t1 = tc.takeTap(tx, ty); bool t2 = tc.takeTap(tx, ty);
+        float drag = tc.takeLobbyDrag();
+        std::printf("[18c] lobby: tap=%d, arrasto virou tap=%d, arrasto=%.0f px\n", int(t1), int(t2), drag);
+        CHECK(t1 && !t2 && drag > 70.0f, "toques do lobby");
+        tc.setLobbyMode(false);
+        tc.onDown(3, tc.cx(kBtnSettings), tc.cy(kBtnSettings)); tc.onUp(3);
+        const auto& pbs = tc.panelButtons(); bool hasLeave = false; for (auto& b : pbs) if (b.action == 2) { hasLeave = true; tc.onDown(4, b.x + 4, b.y + 4); tc.onUp(4); }
+        std::printf("[18d] botao 'Sair da partida' nos ajustes: %d, pedido de sair: %d\n", int(hasLeave), int(tc.takeLeaveRequest()));
+        CHECK(hasLeave, "sair da partida");
     }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;

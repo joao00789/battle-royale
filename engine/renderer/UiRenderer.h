@@ -29,6 +29,12 @@ public:
     void text(float x, float y, float px, const std::string& s, const Color& c, int align = 0, bool shadow = true);
     float textWidth(const std::string& s, float px) const;
 
+    // imagens da interface: 0 = fundo do lobby (lobby_bg.jpg), 1 = atlas de icones (ui_icons.png, 8 x 3 celulas)
+    bool loadLobbyAssets();
+    float imageAspect(int tex) const { return tex == 0 ? (bg_.height() ? float(bg_.width()) / float(bg_.height()) : 1.78f) : 1.0f; }
+    void image(int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color& tint, float radius = 0.0f);
+    void icon(int id, float cx, float cy, float size, const Color& tint);
+
 private:
     void flushText();
     void quad(int mode, float cx, float cy, float r, const Color& c, float ring);
@@ -37,10 +43,11 @@ private:
 
     Shader shader_;
     GLint uScreen_ = -1, uCenter_ = -1, uHalf_ = -1, uMode_ = -1, uColor_ = -1, uRing_ = -1, uAA_ = -1, uTex_ = -1, uExt_ = -1, uRad_ = -1, uUV_ = -1;
-    Texture font_;
+    Texture font_, bg_, icons_;
     Shader textShader_;
     GLuint textVao_ = 0, textVbo_ = 0;
     std::vector<float> glyphs_;   // texto acumulado (12 floats por letra), desenhado de uma vez em flushText()
+    int lobbyLoaded_ = 0;
     GLint uTextScreen_ = -1, uTextTex_ = -1;
     GLuint vao_ = 0, minimapTex_ = 0;
     float sw_ = 1, sh_ = 1;

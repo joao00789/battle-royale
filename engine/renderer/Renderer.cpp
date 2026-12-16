@@ -151,6 +151,24 @@ void Renderer::resize(int width, int height) {
     glViewport(0, 0, width_, height_);
 }
 
+void Renderer::beginLobbyFrame() {
+    glViewport(0, 0, width_, height_);
+    glClearColor(0.02f, 0.03f, 0.08f, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+}
+
+void Renderer::drawLobbyCharacter(const CameraParams& cam, float yaw) {
+    if (!character_.loaded()) return;
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);
+    glDisable(GL_BLEND);
+    glDepthMask(GL_TRUE);
+    Mat4 proj = Mat4::perspective(cam.fovY, float(width_) / float(height_), 0.1f, 80.0f);
+    Mat4 cm = CharacterRenderer::modelMatrix(Vec3(0, 0, 0), yaw);
+    character_.draw(character_.anim(), proj * cam.view, cm, kLightDir, cam.pos, Vec3(0.2f, 0.2f, 0.3f), 1.0e5f, 2.0e5f, Vec3(0.92f, 0.95f, 1.08f));
+}
+
 void Renderer::render(const CameraParams& camIn, const Vec3& playerPos, float playerYaw, float time, bool swimming, const SceneExtras* ex) {
     CameraParams cam = camIn;
     cam.farZ = qs_.farZ;

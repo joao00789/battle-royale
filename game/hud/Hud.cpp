@@ -25,6 +25,42 @@ void crosshair(UiRenderer& ui, float x, float y, float r, const Color& c) {
 }
 }  // namespace
 
+void Hud::drawSettingsPanel(UiRenderer& ui, const TouchControls& tc) {
+    const float d = tc.dp(), W = float(tc.width()), H = float(tc.height());
+    if (tc.settingsOpen()) {
+        ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.55f});
+        float px, py, pw, ph;
+        tc.panelRect(px, py, pw, ph);
+        ui.rrect(px, py, pw, ph, 14 * d, Color{0.07f, 0.09f, 0.14f, 0.96f});
+        ui.rrect(px, py, pw, ph, 14 * d, Color{1, 1, 1, 0.25f}, 1.5f * d);
+        ui.text(px + 18 * d, py + 12 * d, 20 * d, "AJUSTES · SENSIBILIDADE", kWhite, 0);
+        ui.text(px + pw - 18 * d, py + 17 * d, 12 * d, "0 a 200 · 100 = padrão", Color{1, 1, 1, 0.65f}, 2);
+        for (const TouchControls::SettingsRow& r : tc.settingsRows()) {
+            int v = tc.rowValue(r.index);
+            float t = float(v) / float(r.maxv);
+            ui.text(r.lx, r.ly, 14 * d, r.label, kWhite, 0);
+            ui.text(r.vx, r.ly - 1 * d, 17 * d, num(v), Color{1, 0.88f, 0.3f, 1}, 2);
+            float tw = r.tx1 - r.tx0;
+            ui.rrect(r.tx0, r.ty - 3.5f * d, tw, 7 * d, 3.5f * d, Color{1, 1, 1, 0.18f});
+            if (v > 0) ui.rrect(r.tx0, r.ty - 3.5f * d, tw * t, 7 * d, 3.5f * d, Color{0.95f, 0.45f, 0.2f, 1});
+            if (r.maxv == 200) ui.rrect(r.tx0 + tw * 0.5f - 1 * d, r.ty - 7 * d, 2 * d, 14 * d, 1 * d, Color{1, 1, 1, 0.35f});   // marca do 100
+            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{1, 1, 1, 1});
+            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{0.95f, 0.45f, 0.2f, 1}, 0.25f);
+            for (int sgn = -1; sgn <= 1; sgn += 2) {
+                float bx = sgn < 0 ? r.minusX : r.plusX;
+                ui.disc(bx, r.ty, r.bs * 0.5f, Color{1, 1, 1, 0.20f});
+                ui.rrect(bx - r.bs * 0.22f, r.ty - 1.2f * d, r.bs * 0.44f, 2.4f * d, 1.2f * d, kWhite);
+                if (sgn > 0) ui.rrect(bx - 1.2f * d, r.ty - r.bs * 0.22f, 2.4f * d, r.bs * 0.44f, 1.2f * d, kWhite);
+            }
+        }
+        for (const TouchControls::EditRect& r : tc.panelButtons()) {
+            ui.rrect(r.x, r.y, r.w, r.h, 8 * d, r.action == 1 ? Color{0.2f, 0.7f, 0.3f, 0.95f} : (r.action == 2 ? Color{0.7f, 0.2f, 0.2f, 0.95f} : Color{0.2f, 0.25f, 0.35f, 0.95f}));
+            ui.text(r.x + r.w * 0.5f, r.y + r.h * 0.5f - 8 * d, 15 * d, r.label, kWhite, 1, false);
+        }
+        ui.text(px + 18 * d, py + ph - 34 * d, 12 * d, "Toque na barra ou use - / + (passos de 5). A mira assistida é automática.", Color{1, 1, 1, 0.6f}, 0);
+    }
+}
+
 void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     bool play = m.phase == Phase::Playing;
     bool armed = m.currentWeapon() != kNoWeapon;
@@ -43,6 +79,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     tc.setVisible(kBtnPeek, play);
     tc.setVisible(kBtnScopeSel, play && armed);
     tc.setVisible(kBtnSettings, true);
+    tc.setVisible(kBtnLobby, m.phase == Phase::Dead && m.deadTime() > 1.2f);
 }
 
 void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& pl, const Vec3& pp, float camHeading, float fps, float altitude, const HudExtras* hx) {
@@ -94,13 +131,13 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     if (play && m.currentWeapon() != kNoWeapon) {
         if (scope == kScopeRedDot) {   // ponto vermelho
             ui.disc(W * 0.5f, H * 0.5f, 11 * d, Color{1, 0.2f, 0.15f, 0.35f}, 0.12f);
-            ui.disc(W * 0.5f, H * 0.5f, 3.2f * d, Color{1, 0.12f, 0.1f, 1});
+            ui.disc(W * 0.5f, H * 0.5f, (m.crosshairRed ? 4.6f : 3.2f) * d, Color{1, 0.12f, 0.1f, 1});
         } else if (scope >= kScope2x && sb > 0.02f) {
             // luneta: tudo escuro fora do circulo + retícula fina
             const float cx = W * 0.5f, cy = H * 0.5f, R = H * (scope == kScope2x ? 0.44f : 0.41f), Ro = std::hypot(W, H) * 0.52f;
             ui.disc(cx, cy, Ro, Color{0, 0, 0, 0.97f * sb}, 1.0f - R / Ro);
             ui.disc(cx, cy, R, Color{0, 0, 0, 0.9f * sb}, 2.0f * d / R);
-            const Color lc{0.05f, 0.05f, 0.05f, 0.95f * sb};
+            const Color lc = m.crosshairRed ? Color{0.95f, 0.1f, 0.08f, 0.95f * sb} : Color{0.05f, 0.05f, 0.05f, 0.95f * sb};
             float t = std::max(1.0f, 0.9f * d), gap = R * 0.05f;
             ui.rrect(cx - R, cy - t * 0.5f, R - gap, t, t * 0.5f, lc);
             ui.rrect(cx + gap, cy - t * 0.5f, R - gap, t, t * 0.5f, lc);
@@ -115,7 +152,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
             }
             ui.disc(cx, cy, 1.6f * d, Color{1, 0.1f, 0.1f, sb});
             ui.text(cx, cy - R * 0.80f, 13 * d, scope == kScopeAwm ? "AWM 8x" : (scope == kScope4x ? "4x" : "2x"), Color{1, 1, 1, 0.75f * sb}, 1);
-        } else crosshair(ui, W * 0.5f, H * 0.5f, 13 * d, Color{1, 1, 1, m.scoped ? 0.95f : 0.7f});
+        } else crosshair(ui, W * 0.5f, H * 0.5f, 13 * d, m.crosshairRed ? Color{1, 0.12f, 0.1f, 1} : Color{1, 1, 1, m.scoped ? 0.95f : 0.7f});   // vermelha = inimigo perto da mira
     }
     // marcador de acerto (X): branco no corpo, vermelho na cabeca, grande ao eliminar
     if (play && m.hitMarker > 0.01f) {
@@ -272,6 +309,11 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
                 ui.text(x, y - r * 0.40f, r * 0.62f, "SENS", kWhite, 1, false);
                 break;
             }
+            case kBtnLobby: {
+                roundButton(ui, x, y, r, Color{0.2f, 0.45f, 0.9f, 0.7f * dim}, held, sel);
+                ui.text(x, y - r * 0.28f, r * 0.50f, "LOBBY", kWhite, 1, false);
+                break;
+            }
             case kBtnEdit: {
                 roundButton(ui, x, y, r, Color{0, 0, 0, 0.45f}, held, edit);
                 ui.text(x, y - r * 0.5f, r * 0.75f, edit ? "X" : "HUD", kWhite, 1, false);
@@ -292,7 +334,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     if (m.phase == Phase::Dead) {
         ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.45f});
         ui.text(W * 0.5f, H * 0.38f, 34 * d, "VOCÊ FOI ELIMINADO", Color{1, 0.35f, 0.3f, 1}, 1);
-        if (m.deadTime() > 1.2f) ui.text(W * 0.5f, H * 0.38f + 44 * d, 15 * d, "Toque em RENASCER para voltar à partida", Color{1, 1, 1, 0.9f}, 1);
+        if (m.deadTime() > 1.2f) ui.text(W * 0.5f, H * 0.38f + 44 * d, 15 * d, "RENASCER volta à partida · LOBBY sai para o menu", Color{1, 1, 1, 0.9f}, 1);
     }
 
     // ---- modo de edicao
@@ -304,44 +346,12 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
         }
         ui.text(W * 0.5f, 102 * d, 13 * d, "Arraste os botões (inclusive o de tiro) · toque num botão e use - / + para o tamanho", Color{1, 1, 1, 0.95f}, 1);
         if (tc.selected() >= 0) {
-            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD", "Olhadinha", "Trocar mira", "Ajustes"};
+            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD", "Olhadinha", "Trocar mira", "Ajustes", "Lobby"};
             char b[64]; std::snprintf(b, sizeof b, "Selecionado: %s (raio %d dp)", nm[tc.selected()], int(tc.config(tc.selected()).sizeDp + 0.5f));
             ui.text(W * 0.5f, 120 * d, 13 * d, b, Color{1, 0.9f, 0.4f, 1}, 1);
         }
     }
-    // ---- tela de ajustes: sensibilidade 0-200 + mira assistida
-    if (tc.settingsOpen()) {
-        ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.55f});
-        float px, py, pw, ph;
-        tc.panelRect(px, py, pw, ph);
-        ui.rrect(px, py, pw, ph, 14 * d, Color{0.07f, 0.09f, 0.14f, 0.96f});
-        ui.rrect(px, py, pw, ph, 14 * d, Color{1, 1, 1, 0.25f}, 1.5f * d);
-        ui.text(px + 18 * d, py + 12 * d, 20 * d, "AJUSTES · SENSIBILIDADE", kWhite, 0);
-        ui.text(px + pw - 18 * d, py + 17 * d, 12 * d, "0 a 200 (100 = padrão) · mira assistida 0 a 100", Color{1, 1, 1, 0.65f}, 2);
-        for (const TouchControls::SettingsRow& r : tc.settingsRows()) {
-            int v = tc.rowValue(r.index);
-            float t = float(v) / float(r.maxv);
-            ui.text(r.lx, r.ly, 14 * d, r.label, kWhite, 0);
-            ui.text(r.vx, r.ly - 1 * d, 17 * d, num(v), Color{1, 0.88f, 0.3f, 1}, 2);
-            float tw = r.tx1 - r.tx0;
-            ui.rrect(r.tx0, r.ty - 3.5f * d, tw, 7 * d, 3.5f * d, Color{1, 1, 1, 0.18f});
-            if (v > 0) ui.rrect(r.tx0, r.ty - 3.5f * d, tw * t, 7 * d, 3.5f * d, r.index == 6 ? Color{0.35f, 0.8f, 0.5f, 1} : Color{0.95f, 0.45f, 0.2f, 1});
-            if (r.maxv == 200) ui.rrect(r.tx0 + tw * 0.5f - 1 * d, r.ty - 7 * d, 2 * d, 14 * d, 1 * d, Color{1, 1, 1, 0.35f});   // marca do 100
-            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{1, 1, 1, 1});
-            ui.disc(r.tx0 + tw * t, r.ty, 9 * d, Color{0.95f, 0.45f, 0.2f, 1}, 0.25f);
-            for (int sgn = -1; sgn <= 1; sgn += 2) {
-                float bx = sgn < 0 ? r.minusX : r.plusX;
-                ui.disc(bx, r.ty, r.bs * 0.5f, Color{1, 1, 1, 0.20f});
-                ui.rrect(bx - r.bs * 0.22f, r.ty - 1.2f * d, r.bs * 0.44f, 2.4f * d, 1.2f * d, kWhite);
-                if (sgn > 0) ui.rrect(bx - 1.2f * d, r.ty - r.bs * 0.22f, 2.4f * d, r.bs * 0.44f, 1.2f * d, kWhite);
-            }
-        }
-        for (const TouchControls::EditRect& r : tc.panelButtons()) {
-            ui.rrect(r.x, r.y, r.w, r.h, 8 * d, r.action == 1 ? Color{0.2f, 0.7f, 0.3f, 0.95f} : Color{0.2f, 0.25f, 0.35f, 0.95f});
-            ui.text(r.x + r.w * 0.5f, r.y + r.h * 0.5f - 8 * d, 15 * d, r.label, kWhite, 1, false);
-        }
-        ui.text(tc.panelButtons().empty() ? px : px + 18 * d, py + ph - 34 * d, 12 * d, "Toque na barra ou use - / + (passos de 5)", Color{1, 1, 1, 0.6f}, 0);
-    }
+    drawSettingsPanel(ui, tc);
     (void)pl; (void)pp;
 }
 

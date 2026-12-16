@@ -5,6 +5,8 @@
 #include "camera/OrbitCamera.h"
 #include "input/TouchControls.h"
 #include "gameplay/Match.h"
+#include "lobby/Lobby.h"
+#include "lobby/Profile.h"
 #include "player/Player.h"
 #include "renderer/Renderer.h"
 #include "renderer/UiRenderer.h"
@@ -26,9 +28,16 @@ public:
     Player& player() { return player_; }
     OrbitCamera& camera() { return camera_; }
     World& world() { return world_; }
+    bool inLobby() const { return inLobby_; }
+    Lobby& lobby() { return lobby_; }
+    Profile& profile() { return profile_; }
+    void startMatch();   // usado pelo botao JOGAR e pelo harness
 
 private:
     void buildMinimap();
+    void updateLobby(float dt);
+    void renderLobby();
+    void leaveMatch();
     bool project(const Mat4& viewProj, const Vec3& p, float& x, float& y) const;
 
     World world_;
@@ -38,10 +47,15 @@ private:
     UiRenderer ui_;
     TouchControls controls_;
     Match match_;
+    Lobby lobby_;
+    Profile profile_;
+    bool inLobby_ = true, wasDead_ = false;
+    float lobbyYaw_ = 0.0f, lobbyIdle_ = 0.0f;
+    int lastKills_ = 0, lastHeads_ = 0;
     bool peeking_ = false, returning_ = false;
     float peekYaw_ = 0.0f, peekPitch_ = 0.0f;
     float lookRate_ = 0.0f;
-    float adaptTimer_ = 0.0f, adaptCooldown_ = 8.0f, fps_ = 60.0f, camDist_ = 2.3f, fov_ = 0.9f, shoulder_ = 0.55f, eye_ = 1.55f;
+    float adaptTimer_ = 0.0f, adaptCooldown_ = 8.0f, fps_ = 60.0f, camDist_ = 3.4f, fov_ = 0.95f, shoulder_ = 0.55f, eye_ = 1.55f;
     std::vector<uint8_t> minimap_;
     int minimapSize_ = 0;
     bool worldReady_ = false;

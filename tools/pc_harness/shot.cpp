@@ -230,6 +230,19 @@ int main(int argc, char** argv) {
     }
     if (getenv("SCENE")) {   // cena completa (GameScene): bots, dano, miras, ajustes
         GameScene gs; gs.init(); gs.resize(W, H, 1.6f);
+        {   // lobby: principal e abas
+            auto lrun = [&](int n) { for (int i = 0; i < n; ++i) gs.update(1.0f / 60.0f); };
+            auto lsnap = [&](const char* name) { for (int f = 0; f < 2; ++f) gs.render(); glFinish(); save((outDir + "/" + name + ".png").c_str(), W, H); };
+            lrun(90); lsnap("lb_main");
+            Lobby::Panel ps[] = {Lobby::kWeapons, Lobby::kVault, Lobby::kCharacter, Lobby::kProfile, Lobby::kMissions, Lobby::kShop};
+            const char* pn[] = {"lb_armas", "lb_cofre", "lb_personagem", "lb_perfil", "lb_missoes", "lb_loja"};
+            for (int i = 0; i < 6; ++i) { gs.lobby().openPanel(ps[i]); lrun(20); lsnap(pn[i]); }
+            gs.lobby().openPanel(Lobby::kPanelNone);
+            // toca no JOGAR (canto inferior direito, como na imagem de referencia 1672x941)
+            float jx = W * 1500.0f / 1672.0f, jy = H * 835.0f / 941.0f;
+            gs.controls().onDown(7, jx, jy); gs.controls().onUp(7); lrun(3);
+            std::fprintf(stderr, "lobby: apos tocar em JOGAR inLobby=%d (esperado 0)\n", int(gs.inLobby()));
+        }
         Match& m = gs.match(); Player& pl = gs.player(); OrbitCamera& cam = gs.camera(); World& wd = gs.world();
         Vec3 sp = wd.demoCenter(); sp.y = wd.groundHeight(sp.x, sp.z);
         pl.reset(sp); m.phase = Phase::Playing; m.spawnBots(sp, wd); m.botsFrozen = true; m.botRespawn = false; m.botDamageScale = 0.0f;

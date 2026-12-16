@@ -56,6 +56,14 @@ void main() {
         float a = 1.0 - smoothstep(-0.75, 0.75, d);
         if (uRing > 0.0) a *= smoothstep(-uRing - 0.75, -uRing + 0.75, d);
         outColor = vec4(uColor.rgb, uColor.a * a);
+    } else if (uMode == 7) {
+        vec2 uv = mix(uUV.xy, uUV.zw, vLocal * 0.5 + 0.5);
+        vec4 t = texture(uTex, uv);
+        vec2 p = vLocal * uHalf;
+        vec2 q = abs(p) - (uHalf - vec2(uRad));
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uRad;
+        float a = uRad > 0.0 ? 1.0 - smoothstep(-0.75, 0.75, d) : 1.0;
+        outColor = vec4(t.rgb * uColor.rgb, t.a * uColor.a * a);
     } else if (uMode == 5) {
         vec2 uv = mix(uUV.xy, uUV.zw, vLocal * 0.5 + 0.5);
         float a = texture(uTex, uv).r;
@@ -116,7 +124,7 @@ bool UiRenderer::init() {
 }
 
 void UiRenderer::shutdown() {
-    font_.destroy(); textShader_.destroy();
+    font_.destroy(); bg_.destroy(); icons_.destroy(); lobbyLoaded_ = 0; textShader_.destroy();
     if (textVbo_) glDeleteBuffers(1, &textVbo_);
     if (textVao_) glDeleteVertexArrays(1, &textVao_);
     textVbo_ = textVao_ = 0;
@@ -171,6 +179,34 @@ void UiRenderer::quad(int mode, float cx, float cy, float r, const Color& c, flo
 void UiRenderer::disc(float cx, float cy, float r, const Color& c, float ring) { quad(0, cx, cy, r, c, ring); }
 void UiRenderer::chevron(float cx, float cy, float r, const Color& c, bool dbl) { quad(dbl ? 2 : 1, cx, cy, r, c, 0.0f); }
 void UiRenderer::chevronDown(float cx, float cy, float r, const Color& c) { quad(6, cx, cy, r, c, 0.0f); }
+
+bool UiRenderer::loadLobbyAssets() {
+    if (lobbyLoaded_) return lobbyLoaded_ == 2;
+    bool ok = bg_.loadImage("lobby_bg.jpg", 1, false);
+    ok = icons_.loadImageRGBA("ui_icons.png") && ok;
+    lobbyLoaded_ = ok ? 2 : 1;
+    return ok;
+}
+
+void UiRenderer::image(int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color& tint, float radius) {
+    const Texture& t = tex == 0 ? bg_ : icons_;
+    if (!t.valid()) return;
+    flushText();
+    t.bind(0);
+    glUniform1i(uMode_, 7);
+    glUniform2f(uCenter_, x + w * 0.5f, y + h * 0.5f);
+    glUniform2f(uHalf_, w * 0.5f, h * 0.5f);
+    glUniform4f(uColor_, tint.r, tint.g, tint.b, tint.a);
+    glUniform4f(uUV_, u0, v0, u1, v1);
+    glUniform1f(uRad_, std::fmin(radius, std::fmin(w, h) * 0.5f));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void UiRenderer::icon(int id, float cx, float cy, float size, const Color& tint) {
+    const float cw = 1.0f / 8.0f, ch = 1.0f / 3.0f;
+    float u0 = float(id % 8) * cw, v0 = float(id / 8) * ch;
+    image(1, cx - size * 0.5f, cy - size * 0.5f, size, size, u0, v0, u0 + cw, v0 + ch, tint, 0.0f);
+}
 
 void UiRenderer::minimap(float cx, float cy, float r, float alpha) {
     if (!minimapTex_) return;

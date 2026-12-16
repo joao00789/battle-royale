@@ -25,6 +25,7 @@ const HudButtonCfg kDefault[kBtnCount] = {
     {0.800f, 0.28f, 22.0f},  // olhadinha
     {0.690f, 0.50f, 20.0f},  // trocar mira
     {0.905f, 0.08f, 17.0f},  // ajustes
+    {0.500f, 0.60f, 28.0f},  // voltar ao lobby (so aparece ao morrer)
 };
 }  // namespace
 
@@ -68,13 +69,13 @@ void TouchControls::layoutSettings() {
     panelX_ = float(w_) * 0.05f; panelY_ = float(h_) * 0.06f; panelW_ = float(w_) * 0.90f; panelH_ = float(h_) * 0.88f;
     const float pad = 14.0f * d, topY = panelY_ + 46.0f * d, footH = 46.0f * d;
     const float rowsH = panelH_ - 46.0f * d - footH - 6.0f * d;
-    const float rowH = rowsH / 4.0f, colW = (panelW_ - 3.0f * pad) * 0.5f;
-    static const char* labels[7] = {"Geral", "Ponto vermelho", "Mira 2x", "Mira 4x", "AWM (sniper)", "Olhadinha", "Mira assistida"};
-    for (int i = 0; i < 7; ++i) {
-        int col = i < 4 ? 0 : 1, r = i < 4 ? i : i - 4;
+    const float rowH = rowsH / 3.0f, colW = (panelW_ - 3.0f * pad) * 0.5f;
+    static const char* labels[6] = {"Geral", "Ponto vermelho", "Mira 2x", "Mira 4x", "AWM (sniper)", "Olhadinha"};
+    for (int i = 0; i < 6; ++i) {
+        int col = i < 3 ? 0 : 1, r = i % 3;
         float cx0 = panelX_ + pad + col * (colW + pad), cy0 = topY + r * rowH;
         SettingsRow row;
-        row.index = i; row.label = labels[i]; row.maxv = i == 6 ? GameSettings::kMaxAssist : GameSettings::kMaxSens;
+        row.index = i; row.label = labels[i]; row.maxv = GameSettings::kMaxSens;
         row.lx = cx0 + 4.0f * d; row.ly = cy0 + 4.0f * d; row.vx = cx0 + colW - 4.0f * d;
         row.bs = 30.0f * d; row.ty = cy0 + rowH * 0.66f;
         row.minusX = cx0 + 4.0f * d + row.bs * 0.5f; row.plusX = cx0 + colW - 4.0f * d - row.bs * 0.5f;
@@ -86,14 +87,14 @@ void TouchControls::layoutSettings() {
     float bx = panelX_ + panelW_ - pad - bw;
     panelBtns_.push_back({bx, by, bw, bh, "Salvar e fechar", 1});
     panelBtns_.push_back({bx - bw - 10.0f * d, by, bw, bh, "Restaurar", 0});
+    if (!lobbyMode_) panelBtns_.push_back({bx - 2.0f * (bw + 10.0f * d) - 20.0f * d, by, bw + 20.0f * d, bh, "Sair da partida", 2});
 }
 
-int TouchControls::rowValue(int row) const { return row == 6 ? settings_.aimAssist : settings_.sens[row]; }
+int TouchControls::rowValue(int row) const { return settings_.sens[row]; }
 
 void TouchControls::setRowValue(int row, int v) {
-    if (row < 0 || row > 6) return;
-    if (row == 6) settings_.aimAssist = std::min(std::max(v, 0), GameSettings::kMaxAssist);
-    else settings_.sens[row] = std::min(std::max(v, 0), GameSettings::kMaxSens);
+    if (row < 0 || row > 5) return;
+    settings_.sens[row] = std::min(std::max(v, 0), GameSettings::kMaxSens);
 }
 
 void TouchControls::sliderFromX(int row, float x) {
@@ -143,6 +144,7 @@ void TouchControls::press(int b) {
         case kBtnPickup: qPickup_ = true; break;
         case kBtnHeal: qHeal_ = true; break;
         case kBtnScopeSel: qScopeSel_ = true; break;
+        case kBtnLobby: leaveRequested_ = true; break;
         case kBtnSlot1: qSlot_ = 0; break;
         case kBtnSlot2: qSlot_ = 1; break;
         default: break;
@@ -157,6 +159,7 @@ void TouchControls::onDown(int id, float x, float y) {
         for (const EditRect& r : panelBtns_)
             if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) {
                 if (r.action == 0) settings_.reset();
+                else if (r.action == 2) { settings_.save(); settingsOpen_ = false; leaveRequested_ = true; }
                 else { settings_.save(); settingsOpen_ = false; }
                 p->role = Role::None; return;
             }
@@ -169,6 +172,10 @@ void TouchControls::onDown(int id, float x, float y) {
             }
         }
         p->role = Role::None;
+        return;
+    }
+    if (lobbyMode_) {   // lobby: toque simples ou arrasto horizontal
+        p->role = Role::Look; p->startX = x; p->startY = y; p->moved = false; lobbyHeld_ = true;
         return;
     }
     int b = hitButton(x, y);
@@ -216,6 +223,9 @@ void TouchControls::onMove(int id, float x, float y) {
         float vx = dx * k / joyR_, vy = -dy * k / joyR_;
         if (std::sqrt(vx * vx + vy * vy) < 0.1f) { vx = vy = 0; }
         joyVX_ = vx; joyVY_ = vy;
+    } else if (lobbyMode_ && p->role == Role::Look) {
+        if (std::hypot(x - p->startX, y - p->startY) > 14.0f * dp_) p->moved = true;
+        lobbyDragDX_ += x - p->lastX;
     } else if (p->role == Role::Look || (p->role == Role::Button && (p->btn == kBtnFire || p->btn == kBtnFire2 || p->btn == kBtnPeek))) {
         // como no Free Fire: arrastar o dedo que esta no botao de tiro tambem gira a camera (mira enquanto atira)
         lookDX_ += x - p->lastX;
@@ -232,6 +242,7 @@ void TouchControls::onMove(int id, float x, float y) {
 void TouchControls::onUp(int id) {
     Pointer* p = find(id);
     if (!p) return;
+    if (lobbyMode_ && p->role == Role::Look) { if (!p->moved) { taps_.push_back(p->startX); taps_.push_back(p->startY); } lobbyHeld_ = false; }
     if (p->role == Role::Joystick) {
         joyActive_ = false; joyVX_ = joyVY_ = 0;
         baseX_ = knobX_ = homeX_; baseY_ = knobY_ = homeY_;
@@ -248,9 +259,23 @@ void TouchControls::cancelAll() {
     baseX_ = knobX_ = homeX_; baseY_ = knobY_ = homeY_;
 }
 
+void TouchControls::setLobbyMode(bool on) {
+    if (lobbyMode_ == on) return;
+    cancelAll();
+    lobbyMode_ = on; taps_.clear(); lobbyDragDX_ = 0.0f; lobbyHeld_ = false;
+    layoutSettings();
+}
+
+bool TouchControls::takeTap(float& x, float& y) {
+    if (taps_.size() < 2) return false;
+    x = taps_[0]; y = taps_[1];
+    taps_.erase(taps_.begin(), taps_.begin() + 2);
+    return true;
+}
+
 TouchState TouchControls::consume() {
     TouchState s;
-    if (!editing_ && !settingsOpen_) {
+    if (!editing_ && !settingsOpen_ && !lobbyMode_) {
         s.moveX = joyVX_; s.moveY = joyVY_;
         s.lookDX = lookDX_; s.lookDY = lookDY_;
         s.jump = qJump_; s.jumpHeld = held_[kBtnJump];

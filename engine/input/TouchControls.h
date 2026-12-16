@@ -6,7 +6,7 @@ namespace br {
 
 // Botoes do HUD (estilo Free Fire). Todos (menos kEdit) podem ser movidos e redimensionados no modo de edicao.
 enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnProne, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit,
-                 kBtnPeek, kBtnScopeSel, kBtnSettings, kBtnCount };   // olhadinha, trocar mira (ponto vermelho/2x/4x), ajustes
+                 kBtnPeek, kBtnScopeSel, kBtnSettings, kBtnLobby, kBtnCount };   // olhadinha, trocar mira (ponto vermelho/2x/4x), ajustes
 
 struct TouchState {
     float moveX = 0, moveY = 0;    // analogico: x direita, y frente (-1..1)
@@ -33,7 +33,7 @@ struct HudButtonCfg { float fx, fy, sizeDp; };  // centro como fracao da tela e 
 class TouchControls {
 public:
     struct EditRect { float x, y, w, h; const char* label; int action; };  // action: 0 menos, 1 mais, 2 restaurar, 3 salvar
-    // linha da tela de ajustes: rotulo + valor + barra (-  barra  +). index 0..5 = sensibilidades, 6 = mira assistida
+    // linha da tela de ajustes: rotulo + valor + barra (-  barra  +). index 0..5 = sensibilidades
     struct SettingsRow { int index; const char* label; int maxv; float lx, ly, vx, tx0, tx1, ty, bs, minusX, plusX, top, bottom; };
 
     TouchControls();
@@ -60,7 +60,16 @@ public:
     bool saveLayout() const;
     bool loadLayout();
 
-    // tela de ajustes (sensibilidade 0-200, mira assistida)
+    // ---- lobby: so toques simples (tap) e arrasto horizontal (girar o personagem)
+    void setLobbyMode(bool on);
+    bool lobbyMode() const { return lobbyMode_; }
+    bool takeTap(float& x, float& y);   // proximo toque simples pendente
+    float takeLobbyDrag() { float d = lobbyDragDX_; lobbyDragDX_ = 0; return d; }
+    bool lobbyHeld() const { return lobbyHeld_; }
+    // pedido de sair da partida (botao "Sair da partida" dos ajustes ou botao LOBBY ao morrer)
+    bool takeLeaveRequest() { bool r = leaveRequested_; leaveRequested_ = false; return r; }
+
+    // tela de ajustes (sensibilidade 0-200)
     bool settingsOpen() const { return settingsOpen_; }
     const GameSettings& settings() const { return settings_; }
     GameSettings& settingsMutable() { return settings_; }
@@ -84,7 +93,7 @@ public:
 
 private:
     enum class Role { None, Joystick, Look, Button, EditDrag, Slider };
-    struct Pointer { int id = -1; Role role = Role::None; int btn = -1; float lastX = 0, lastY = 0, offX = 0, offY = 0; };
+    struct Pointer { int id = -1; Role role = Role::None; int btn = -1; float lastX = 0, lastY = 0, offX = 0, offY = 0, startX = 0, startY = 0; bool moved = false; };
 
     Pointer* find(int id);
     Pointer* alloc(int id);
@@ -108,7 +117,9 @@ private:
     std::vector<SettingsRow> rows_;
     std::vector<EditRect> panelBtns_;
     float panelX_ = 0, panelY_ = 0, panelW_ = 0, panelH_ = 0;
-    bool settingsOpen_ = false, qScopeSel_ = false;
+    bool settingsOpen_ = false, qScopeSel_ = false, lobbyMode_ = false, leaveRequested_ = false, lobbyHeld_ = false;
+    std::vector<float> taps_;
+    float lobbyDragDX_ = 0.0f;
     bool qJump_ = false, qCrouch_ = false, qProne_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false;
     int qSlot_ = -1;
 };

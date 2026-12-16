@@ -74,7 +74,17 @@ void Match::init(const World& world, bool testLoadout) {
     if (testLoadout) { weapon[0] = kRifle; weapon[1] = kAwm; mag[0] = 30; mag[1] = 5; current = 0; reserve = 150; }
     else { weapon[0] = kPistol; weapon[1] = kNoWeapon; mag[0] = 12; mag[1] = 0; current = 0; reserve = 36; }
     crouching = scoped = prone = false; stance = stanceGoal_ = 0; scopeSel = 0; reloadT_ = -1.0f; feed.clear(); tracers.clear();
+    headshots = 0; crosshairRed = false;
     bots.clear(); pops.clear(); hitMarker = hitMarkerHead = 0.0f; hitKill = false; hurtT = 0.0f; assistYaw = assistPitch = 0.0f; fireHeldT_ = deadT_ = 0.0f;
+}
+
+void Match::initWithLoadout(const World& world, int w0, int w1, int botCountIn) {
+    init(world, false);
+    weapon[0] = w0; weapon[1] = w1;
+    mag[0] = w0 == kNoWeapon ? 0 : kWeaponDefs[w0].mag; mag[1] = w1 == kNoWeapon ? 0 : kWeaponDefs[w1].mag;
+    current = w0 != kNoWeapon ? 0 : 1;
+    reserve = 150;
+    botCount = botCountIn;
 }
 
 float Match::planeProgress() const { return clampf(planeT_ * kPlaneSpeed / length(planeEnd_ - planeStart_), 0.0f, 1.0f); }
@@ -185,7 +195,7 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
                 player.yaw = airYaw;
                 phase = Phase::Playing;
                 lastPos_ = land;
-                if (botsEnabled) spawnBots(land, world);
+                if (botsEnabled) spawnBots(land, world, botCount);
                 say("Pouso! Procure armas e itens nas casas");
             }
             break;
@@ -278,8 +288,10 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
             mag[current] += take; reserve -= take; reloadT_ = -1.0f;
         }
     }
+    crosshairRed = false;
+    if (w != kNoWeapon && !player.swimming()) { int ti; float ta; Vec3 td; crosshairRed = findAssistTarget(camPos, camForward, world, ti, ta, td); }
     Vec3 assistDir = camForward; bool assisted = false;
-    if (in.fire && w != kNoWeapon && aimAssist > 0.01f && !player.swimming() && reloadT_ < 0.0f && mag[current] > 0)
+    if (in.fire && w != kNoWeapon && crosshairRed && !player.swimming() && reloadT_ < 0.0f && mag[current] > 0)
         assisted = computeAssist(dt, camPos, camForward, assistDir, world);
     if (w != kNoWeapon) {
         bool wantReload = in.reload || (mag[current] == 0 && in.fire);
@@ -439,7 +451,7 @@ bool Match::shootBots(const Vec3& o, const Vec3& d, float range, float wallDist,
     pops.push_back({endPoint + Vec3(0, 0.15f, 0), dmg, head, 0.95f, (rnd() - 0.5f) * 0.6f});
     if (b.health <= 0.0f) {
         b.alive = false; b.health = 0.0f; b.deadT = 0.0f; b.respawnT = 7.0f; b.crouch = false;
-        hitKill = true; ++kills;
+        hitKill = true; ++kills; if (head) ++headshots;
         say(std::string("Você eliminou Bot ") + std::to_string(b.id + 1) + (head ? " (tiro na cabeça)" : ""));
         loot.push_back({b.body.pos, b.weapon, false});
         loot.push_back({b.body.pos + Vec3(0.7f, 0, 0.4f), kItemAmmo, false});
@@ -447,13 +459,12 @@ bool Match::shootBots(const Vec3& o, const Vec3& d, float range, float wallDist,
     return true;
 }
 
-// mira assistida: com o botao de tiro apertado e um bot perto da mira (e visivel), a mira da um puxaozinho ate o peito.
-// Nao puxa se a mira ja esta na cabeca ou ja esta em cima do peito. outDir = direcao do tiro com o puxao.
-bool Match::computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& w) {
+// bot mais proximo da mira (dentro do cone, a vista): a mira fica VERMELHA e, ao atirar, e puxada ate o peito dele
+bool Match::findAssistTarget(const Vec3& camPos, const Vec3& fwd, const World& w, int& idx, float& ang, Vec3& dirToChest) const {
     const int w0 = currentWeapon();
     if (w0 == kNoWeapon) return false;
     const float mag = kScopeMag[activeScope()];
-    int best = -1; float bestAng = 1e9f; Vec3 bestDir;
+    idx = -1; ang = 1e9f;
     for (size_t i = 0; i < bots.size(); ++i) {
         const Bot& b = bots[i];
         if (!b.alive) continue;
@@ -462,14 +473,21 @@ bool Match::computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& o
         float dist = length(v);
         if (dist < 1.5f || dist > std::min(kWeaponDefs[w0].range * 0.7f, 140.0f)) continue;
         Vec3 dv = v * (1.0f / dist);
-        float ang = std::acos(clampf(dot(fwd, dv), -1.0f, 1.0f));
+        float a = std::acos(clampf(dot(fwd, dv), -1.0f, 1.0f));
         float thr = clampf(std::atan2(1.6f, dist), 0.03f, 0.18f) / std::sqrt(std::max(1.0f, mag));
-        if (ang > thr || ang >= bestAng) continue;
+        if (a > thr || a >= ang) continue;
         Vec3 hit;
         if (raycastWorld(w, camPos, dv, dist - 0.6f, hit)) continue;   // atras de parede/terreno
-        best = int(i); bestAng = ang; bestDir = dv;
+        idx = int(i); ang = a; dirToChest = dv;
     }
-    if (best < 0) return false;
+    return idx >= 0;
+}
+
+// mira assistida (fixa, nao ajustavel): com o tiro apertado e a mira vermelha (bot perto), a mira da um puxaozinho ate o PEITO.
+// Nao puxa se a mira ja esta na cabeca (deixa o headshot) nem se ja esta em cima do peito. outDir = direcao do tiro com o puxao.
+bool Match::computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& w) {
+    int best; float bestAng; Vec3 bestDir;
+    if (!findAssistTarget(camPos, fwd, w, best, bestAng, bestDir)) return false;
     const Bot& b = bots[size_t(best)];
     float t;
     if (raySphere(camPos, fwd, b.body.pos + Vec3(0, b.headY(), 0), kBotHeadR + 0.08f, t)) return false;   // ja na cabeca: deixa o jogador

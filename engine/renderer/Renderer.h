@@ -45,6 +45,9 @@ public:
     long long categoryTriangles(int c) const { return vegetation_.categoryTriangles(c); }
     float farZ() const { return qs_.farZ; }
     CharacterRenderer& character() { return character_; }
+    // lobby: limpa a tela, depois desenha so o personagem (animado) por cima do fundo 2D
+    void beginLobbyFrame();
+    void drawLobbyCharacter(const CameraParams& cam, float yaw);
 
 private:
     struct Uniforms { GLint viewProj, time, lightDir, camPos, fogColor, fogStart, fogEnd, alpha; };

@@ -11,6 +11,8 @@ public:
     // Carrega PNG/JPG do pacote de assets. downscale = 1, 2, 4... (reduz na CPU por media de blocos, para economizar memoria).
     // Gera mipmaps e usa filtro trilinear. repeatU: true repete na horizontal (panorama equiretangular).
     bool loadImage(const char* assetPath, int downscale, bool repeatU);
+    // PNG com transparencia (icones da interface): RGBA, mipmaps, borda clamp.
+    bool loadImageRGBA(const char* assetPath);
     // Mapa de alturas: n x n valores (metros) -> textura R16F com filtro bilinear e borda "clamp".
     bool createHeightmap(const std::vector<float>& heights, int n);
     void bind(int unit) const;

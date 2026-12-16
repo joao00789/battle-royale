@@ -89,6 +89,26 @@ bool Texture::loadImage(const char* assetPath, int downscale, bool repeatU) {
     return true;
 }
 
+bool Texture::loadImageRGBA(const char* assetPath) {
+    std::vector<uint8_t> file;
+    if (!assets::read(assetPath, file)) return false;
+    int w = 0, h = 0, comp = 0;
+    stbi_uc* px = stbi_load_from_memory(file.data(), int(file.size()), &w, &h, &comp, 4);
+    if (!px) { LOGE("Falha ao decodificar %s: %s", assetPath, stbi_failure_reason()); return false; }
+    destroy();
+    glGenTextures(1, &id_);
+    glBindTexture(GL_TEXTURE_2D, id_);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    stbi_image_free(px);
+    w_ = w; h_ = h;
+    return true;
+}
+
 bool Texture::createHeightmap(const std::vector<float>& heights, int n) {
     if (int(heights.size()) < n * n) return false;
     std::vector<uint16_t> half(size_t(n) * n);

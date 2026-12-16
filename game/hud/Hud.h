@@ -21,6 +21,7 @@ struct HudExtras {
 
 class Hud {
 public:
+    static void drawSettingsPanel(UiRenderer& ui, const TouchControls& tc);   // tela de ajustes (usada no jogo e no lobby)
     static void updateVisibility(TouchControls& tc, const Match& m);
     // minimapa: ui.setMinimap ja foi chamado; camHeading = angulo (rad) da camera, 0 = norte (-z), positivo para leste (+x)
     static void draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& p, const Vec3& playerPos, float camHeading, float fps, float altitude, const HudExtras* ex = nullptr);

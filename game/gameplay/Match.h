@@ -51,6 +51,8 @@ class Match {
 public:
     // testLoadout: comeca com Fuzil + AWM e municao (para testar tiro e miras); false = so a pistola (regra normal)
     void init(const World& world, bool testLoadout = true);
+    // comeca a partida com as armas escolhidas no lobby (w0/w1 = WeaponId ou kNoWeapon)
+    void initWithLoadout(const World& world, int w0, int w1, int botCount);
     // camYaw/camForward/camPos: camera atual (a mira e o centro da tela). muzzle: ponta do cano em coordenadas do mundo.
     void update(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
 
@@ -81,7 +83,9 @@ public:
     float hitMarkerHead = 0.0f;        // > 0: ultimo acerto foi na cabeca (mesmo tempo de hitMarker)
     bool hitKill = false;              // o ultimo acerto eliminou o bot
     float hurtHeading = 0.0f, hurtT = 0.0f;   // direcao (0 = norte, + leste) de quem atirou em voce
-    float aimAssist = 0.7f;            // 0..1 (ajuste do jogador)
+    float aimAssist = 0.85f;           // forca fixa do puxao (nao e ajuste do jogador; so os testes mudam)
+    bool crosshairRed = false;         // ha bot perto da mira (a mira fica vermelha)
+    int headshots = 0, botCount = 6;
     float assistYaw = 0.0f, assistPitch = 0.0f;   // puxao da mira neste quadro (rad): somar ao yaw/pitch da camera
     bool assistActive = false;
     void spawnBots(const Vec3& around, const World& world, int count = 6);
@@ -106,6 +110,7 @@ private:
     void botShoot(Bot& b, const Vec3& eye, const Vec3& chest, float dist, Player& player, const World& world);
     void respawnBot(Bot& b, const Vec3& around, const World& world, float minD, float maxD);
     void respawnPlayer(Player& player, const World& world);
+    bool findAssistTarget(const Vec3& camPos, const Vec3& fwd, const World& world, int& idx, float& ang, Vec3& dirToChest) const;
     bool computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& world);
     bool shootBots(const Vec3& origin, const Vec3& dir, float range, float wallDist, const WeaponDef& wd, Vec3& endPoint);
     bool validSpot(const World& world, float x, float z) const;

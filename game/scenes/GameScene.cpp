@@ -18,6 +18,9 @@ bool GameScene::init() {
     }
     if (!renderer_.init(world_, Quality::Medium)) return false;
     if (!ui_.init()) return false;
+    ui_.loadLobbyAssets();
+    profile_.load();
+    controls_.setLobbyMode(inLobby_);
     controls_.loadLayout();  // posicoes salvas dos botoes (pasta gravavel ja definida)
     buildMinimap();
     return true;
@@ -32,6 +35,7 @@ void GameScene::resize(int width, int height, float dp) {
     width_ = width; height_ = height; dp_ = dp;
     renderer_.resize(width, height);
     controls_.setScreen(width, height, dp);
+    lobby_.resize(width, height);
 }
 
 void GameScene::buildMinimap() {
@@ -77,8 +81,49 @@ bool GameScene::project(const Mat4& m, const Vec3& p, float& x, float& y) const 
     return x > -80.0f && x < float(width_) + 80.0f && y > -80.0f && y < float(height_) + 80.0f;
 }
 
+void GameScene::startMatch() {
+    profile_.save();
+    match_.initWithLoadout(world_, profile_.loadout[0], profile_.loadout[1], Profile::modeBots(profile_.mode));
+    player_.reset(world_.spawn());
+    camera_.setYaw(world_.spawnYaw());
+    peeking_ = returning_ = false;
+    lastKills_ = lastHeads_ = 0; wasDead_ = false;
+    inLobby_ = false;
+    controls_.setLobbyMode(false);
+    Animator& an = renderer_.character().anim();
+    an.emote(Animator::kNoEmote); an.snap();
+}
+
+void GameScene::leaveMatch() {
+    profile_.onMatchEnd();
+    profile_.save();
+    inLobby_ = true;
+    lobby_.openPanel(Lobby::kPanelNone);
+    controls_.setLobbyMode(true);
+    renderer_.character().anim().snap();
+}
+
+void GameScene::updateLobby(float dt) {
+    lobby_.update(dt);
+    float x, y;
+    while (controls_.takeTap(x, y)) {
+        int a = lobby_.tap(x, y, profile_);
+        if (a == kLobbyPlay) { startMatch(); return; }
+        if (a == kLobbySettings) controls_.openSettings();
+    }
+    float dx = controls_.takeLobbyDrag();
+    if (controls_.lobbyHeld() && !controls_.settingsOpen() && dx != 0.0f) { lobbyYaw_ += dx * 0.012f; lobbyIdle_ = 0.0f; }
+    else { lobbyIdle_ += dt; if (lobbyIdle_ > 2.0f) lobbyYaw_ += wrapAngle(0.0f - lobbyYaw_) * (1.0f - std::exp(-1.5f * dt)); }
+    Animator& an = renderer_.character().anim();
+    int e = lobby_.takeEmote();
+    if (e >= 0) an.emote(e);
+    AnimInput ai;   // parado, sem arma
+    an.update(dt, ai);
+}
+
 void GameScene::update(float dt) {
     time_ += dt;
+    if (inLobby_) { updateLobby(dt); return; }
     if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
     // qualidade adaptativa: se o FPS fica abaixo de 30 por 4 s seguidos, desce um nivel (nunca sobe sozinha)
     adaptTimer_ = fps_ < 30.0f ? adaptTimer_ + dt : 0.0f;
@@ -90,22 +135,22 @@ void GameScene::update(float dt) {
         match_.say(q == Quality::Low ? "Qualidade: Baixa (FPS baixo)" : "Qualidade: Média (FPS baixo)");
         adaptTimer_ = 0.0f; adaptCooldown_ = 12.0f; fps_ = 45.0f;
     }
+    if (controls_.takeLeaveRequest()) { leaveMatch(); return; }
     TouchState in = controls_.consume();
     if (controls_.settingsOpen()) { Hud::updateVisibility(controls_, match_); return; }   // ajustes abertos: jogo pausado
     const GameSettings& gs = controls_.settings();
-    match_.aimAssist = float(gs.aimAssist) / 100.0f;
     const bool playing = match_.phase == Phase::Playing || match_.phase == Phase::Dead;
     const int scope = match_.activeScope();
     const bool aimNow = playing && match_.currentWeapon() != kNoWeapon && (in.fire || match_.scoped);
     const bool scopeFP = scope >= kScope2x;   // 2x, 4x e AWM: visao pela luneta (primeira pessoa)
-    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : (scopeFP ? 0.05f : (scope == kScopeRedDot ? 1.5f : (aimNow ? 1.7f : 2.3f)))));
+    float wantDist = match_.phase == Phase::Plane ? 30.0f : (match_.phase == Phase::Freefall ? 8.5f : (match_.phase == Phase::Parachute ? 9.5f : (scopeFP ? 0.05f : (scope == kScopeRedDot ? 2.1f : (aimNow ? 2.4f : 3.4f)))));
     float wantShoulder = playing ? (scopeFP ? 0.0f : (aimNow ? 0.62f : 0.50f)) : 0.0f;
     float wantEye = !playing ? 1.4f : (player_.swimming() ? 1.3f : (match_.prone ? 0.55f : (match_.crouching ? 1.05f : 1.55f)));
     float kk = 1.0f - std::exp(-6.0f * dt);
     camDist_ += (wantDist - camDist_) * kk;
     shoulder_ += (wantShoulder - shoulder_) * kk;
     eye_ += (wantEye - eye_) * kk;
-    float wantFov = !playing ? 1.0f : (scope != kScopeNone ? 2.0f * std::atan(std::tan(0.45f) / kScopeMag[scope]) : (aimNow ? 0.80f : 0.90f));
+    float wantFov = !playing ? 1.0f : (scope != kScopeNone ? 2.0f * std::atan(std::tan(0.45f) / kScopeMag[scope]) : (aimNow ? 0.85f : 0.95f));
     fov_ += (wantFov - fov_) * (1.0f - std::exp(-14.0f * dt));
     camera_.setFov(fov_);
     camera_.setDistance(camDist_);
@@ -145,6 +190,14 @@ void GameScene::update(float dt) {
         float f = lookRate_ > 700.0f ? 0.35f : 1.0f;
         camera_.addLook(match_.assistYaw * f, match_.assistPitch * f);
     }
+    // perfil: abates/cabecas/morte desta partida
+    if (match_.kills > lastKills_) {
+        int dk = match_.kills - lastKills_, dh = std::min(dk, match_.headshots - lastHeads_);
+        for (int i = 0; i < dk; ++i) profile_.onKill(i < dh);
+        lastKills_ = match_.kills; lastHeads_ = match_.headshots; profile_.save();
+    }
+    if (match_.phase == Phase::Dead && !wasDead_) { profile_.onDeath(); profile_.save(); }
+    wasDead_ = match_.phase == Phase::Dead;
     Animator& an = ch.anim();
     an.update(dt, match_.animInput(player_));
     if (match_.firedNow) an.fire();
@@ -152,7 +205,28 @@ void GameScene::update(float dt) {
     Hud::updateVisibility(controls_, match_);
 }
 
+void GameScene::renderLobby() {
+    renderer_.beginLobbyFrame();
+    ui_.begin(width_, height_);
+    lobby_.drawBackground(ui_);
+    ui_.end();
+    // camera do lobby: o personagem (em 0,0,0) cai em cima da plataforma do fundo
+    float fx, fy, ppm;
+    lobby_.anchor(fx, fy, ppm);
+    const float fov = 0.5f, visH = float(height_) / ppm, D = visH / (2.0f * std::tan(fov * 0.5f));
+    Vec3 eye((float(width_) * 0.5f - fx) / ppm, (fy - float(height_) * 0.5f) / ppm, D);
+    CameraParams cp;
+    cp.pos = eye; cp.forward = Vec3(0, 0, -1); cp.right = Vec3(1, 0, 0); cp.up = Vec3(0, 1, 0); cp.fovY = fov;
+    cp.view = Mat4::lookAt(eye, eye + Vec3(0, 0, -1), Vec3(0, 1, 0));
+    renderer_.drawLobbyCharacter(cp, lobbyYaw_);
+    ui_.begin(width_, height_);
+    lobby_.draw(ui_, profile_, time_);
+    if (controls_.settingsOpen()) Hud::drawSettingsPanel(ui_, controls_);
+    ui_.end();
+}
+
 void GameScene::render() {
+    if (inLobby_) { renderLobby(); return; }
     SceneExtras ex;
     ex.showPlayer = match_.phase != Phase::Plane && !(match_.phase == Phase::Playing && camDist_ < 0.5f);   // luneta: sem o corpo na frente da camera
     {

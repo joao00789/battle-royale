@@ -11,6 +11,6 @@ FLAGS="-std=c++17 -O1 -Wall -Wextra -Wno-unused-parameter -I$H -Ishim -I$P/engin
 SRC=$(find $P/engine $P/game -name '*.cpp' ! -path '*/platform/*')
 g++ $FLAGS $SRC shot.cpp /usr/lib/x86_64-linux-gnu/libEGL.so.1 /usr/lib/x86_64-linux-gnu/libGLESv2.so.2 -lpthread -o "$OUT/shot"
 LOGIC=$(find $P/game/world $P/game/water $P/game/vegetation $P/game/assets $P/game/player $P/game/character $P/game/gameplay $P/game/camera -name '*.cpp' ! -name 'VegetationRenderer.cpp' ! -name 'LeafParticles.cpp' ! -name 'CharacterRenderer.cpp' ! -name 'TerrainRenderer.cpp' ! -name 'WaterRenderer.cpp')
-g++ $FLAGS tests.cpp $P/engine/renderer/MeshBuilder.cpp $P/engine/core/Assets.cpp $P/engine/input/TouchControls.cpp $P/engine/input/Settings.cpp $LOGIC -lpthread -o "$OUT/tests"
+g++ $FLAGS tests.cpp $P/engine/renderer/MeshBuilder.cpp $P/engine/core/Assets.cpp $P/engine/input/TouchControls.cpp $P/engine/input/Settings.cpp $P/game/lobby/Profile.cpp $LOGIC -lpthread -o "$OUT/tests"
 echo "== testes logicos"; "$OUT/tests"
 echo "== capturas (QUALITY=0 baixa, 1 media, 2 alta)"; LIBGL_ALWAYS_SOFTWARE=1 "$OUT/shot" "$OUT"
