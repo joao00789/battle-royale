@@ -61,6 +61,91 @@ void Hud::drawSettingsPanel(UiRenderer& ui, const TouchControls& tc) {
     }
 }
 
+void Hud::drawPin(UiRenderer& ui, float x, float y, float size, float a) {
+    const float r = size * 0.5f;
+    ui.disc(x, y - size * 1.05f, r + size * 0.10f, Color{1, 1, 1, 0.95f * a});
+    ui.rrect(x - r * 0.32f, y - size * 0.65f, r * 0.64f, size * 0.62f, r * 0.2f, Color{1, 1, 1, 0.95f * a});
+    ui.disc(x, y - size * 1.05f, r, Color{0.92f, 0.16f, 0.18f, a});
+    ui.rrect(x - r * 0.22f, y - size * 0.62f, r * 0.44f, size * 0.58f, r * 0.15f, Color{0.92f, 0.16f, 0.18f, a});
+    ui.disc(x, y - size * 1.05f, r * 0.38f, Color{1, 1, 1, a});
+}
+
+MapLayout Hud::mapLayout(float W, float H, float d) {
+    MapLayout L;
+    L.s = std::fmin(H * 0.84f, W * 0.62f);
+    L.x = (W - L.s) * 0.5f; L.y = (H - L.s) * 0.5f + 8.0f * d;
+    L.closeR = 20.0f * d; L.closeX = W - 14.0f * d - L.closeR; L.closeY = 14.0f * d + L.closeR;
+    L.remW = std::fmin(150.0f * d, (W - L.x - L.s) - 24.0f * d); L.remH = 40.0f * d;
+    L.remX = L.x + L.s + 12.0f * d; L.remY = L.y + L.s - L.remH;
+    return L;
+}
+
+void Hud::drawMap(UiRenderer& ui, float W, float H, float d, const Match& m, const Vec3& pp, float yaw, float time) {
+    const MapLayout L = mapLayout(W, H, d);
+    const float K = World::kSize;
+    auto toX = [&](float wx) { return L.x + (wx / K + 0.5f) * L.s; };
+    auto toY = [&](float wz) { return L.y + (wz / K + 0.5f) * L.s; };
+    ui.rrect(0, 0, W, H, 0, Color{0.02f, 0.04f, 0.10f, 0.78f});
+    ui.rrect(L.x - 6 * d, L.y - 6 * d, L.s + 12 * d, L.s + 12 * d, 14 * d, Color{0, 0, 0, 0.55f});
+    ui.image(5, L.x, L.y, L.s, L.s, 0, 0, 1, 1, Color{1, 1, 1, 1}, 10 * d);
+    // grade 8x8 (A-H / 1-8)
+    const int G = 8;
+    for (int i = 1; i < G; ++i) {
+        float t = float(i) / float(G) * L.s;
+        ui.rrect(L.x + t - 0.5f * d, L.y, 1.0f * d, L.s, 0, Color{1, 1, 1, 0.16f});
+        ui.rrect(L.x, L.y + t - 0.5f * d, L.s, 1.0f * d, 0, Color{1, 1, 1, 0.16f});
+    }
+    for (int i = 0; i < G; ++i) {
+        char c[2] = {char('A' + i), 0}, n[2] = {char('1' + i), 0};
+        float t = (float(i) + 0.5f) / float(G) * L.s;
+        ui.text(L.x + t, L.y + 3 * d, 11 * d, c, Color{1, 1, 1, 0.85f}, 1);
+        ui.text(L.x + 5 * d, L.y + t - 6 * d, 11 * d, n, Color{1, 1, 1, 0.85f}, 0);
+    }
+    ui.rrect(L.x, L.y, L.s, L.s, 10 * d, Color{1, 1, 1, 0.75f}, 2 * d);
+    // rota do aviao (enquanto ainda ha tempo de pular)
+    if (m.phase == Phase::Plane || m.phase == Phase::Freefall || m.phase == Phase::Parachute) {
+        const Vec3 a = m.planeRouteStart(), b = m.planeRouteEnd();
+        float ax = toX(a.x), ay = toY(a.z), bx = toX(b.x), by = toY(b.z), len = std::hypot(bx - ax, by - ay);
+        int n = int(len / (9.0f * d));
+        for (int i = 0; i <= n; ++i) { float t = float(i) / float(std::max(n, 1)); ui.disc(ax + (bx - ax) * t, ay + (by - ay) * t, 1.8f * d, Color{1, 0.85f, 0.25f, 0.85f}); }
+        ui.disc(toX(m.planePos.x), toY(m.planePos.z), 5.5f * d, Color{1, 0.8f, 0.1f, 1});
+        ui.disc(toX(m.planePos.x), toY(m.planePos.z), 5.5f * d, Color{0.3f, 0.2f, 0.0f, 1}, 0.30f);
+    }
+    // marcacao + linha tracejada ate ela
+    float px = toX(pp.x), py = toY(pp.z);
+    if (m.hasMarker) {
+        float mx = toX(m.markerX), my = toY(m.markerZ), len = std::hypot(mx - px, my - py);
+        int n = int(len / (8.0f * d));
+        for (int i = 1; i < n; ++i) { float t = float(i) / float(n); if (i % 2) ui.disc(px + (mx - px) * t, py + (my - py) * t, 1.6f * d, Color{1, 1, 1, 0.85f}); }
+        drawPin(ui, mx, my, 15.0f * d);
+        char b[32]; std::snprintf(b, sizeof b, "%d m", int(m.markerDistance(pp) + 0.5f));
+        float tw = ui.textWidth(b, 12 * d) + 14 * d;
+        ui.rrect(mx - tw * 0.5f, my + 4 * d, tw, 18 * d, 9 * d, Color{0, 0, 0, 0.65f});
+        ui.text(mx, my + 7 * d, 12 * d, b, kWhite, 1, false);
+    }
+    // jogador
+    float pulse = 0.5f + 0.5f * std::sin(time * 4.0f);
+    ui.disc(px, py, (9.0f + 3.0f * pulse) * d, Color{1, 1, 1, 0.20f});
+    ui.disc(px, py, 6.0f * d, Color{1, 1, 1, 1});
+    ui.disc(px, py, 6.0f * d, Color{0.9f, 0.2f, 0.15f, 1}, 0.42f);
+    ui.disc(px + std::sin(yaw) * 11.0f * d, py + std::cos(yaw) * 11.0f * d, 3.2f * d, Color{1, 0.9f, 0.2f, 1});
+    // cabecalho, dica e botoes
+    ui.text(L.x, L.y - 24 * d, 17 * d, "MAPA", kWhite, 0);
+    ui.text(L.x + L.s, L.y - 21 * d, 12 * d, "Toque no mapa para marcar um local", Color{1, 1, 1, 0.8f}, 2);
+    ui.disc(L.closeX, L.closeY, L.closeR, Color{0.85f, 0.2f, 0.22f, 1});
+    ui.text(L.closeX, L.closeY - 11 * d, 22 * d, "X", kWhite, 1, false);
+    if (m.hasMarker) {
+        ui.rrect(L.remX, L.remY, L.remW, L.remH, 10 * d, Color{0.12f, 0.14f, 0.26f, 0.95f});
+        ui.rrect(L.remX, L.remY, L.remW, L.remH, 10 * d, Color{1, 1, 1, 0.5f}, 1.5f * d);
+        ui.text(L.remX + L.remW * 0.5f, L.remY + L.remH * 0.5f - 7 * d, 13 * d, "Remover marcação", kWhite, 1, false);
+    }
+    // legenda
+    ui.disc(L.x + L.s + 18 * d, L.y + 14 * d, 4 * d, Color{0.9f, 0.2f, 0.15f, 1});
+    ui.text(L.x + L.s + 28 * d, L.y + 7 * d, 12 * d, "Você", kWhite, 0);
+    ui.rrect(L.x + L.s + 14 * d, L.y + 30 * d, 8 * d, 8 * d, 2 * d, Color{0.84f, 0.28f, 0.22f, 1});
+    ui.text(L.x + L.s + 28 * d, L.y + 27 * d, 12 * d, "Casas", kWhite, 0);
+}
+
 void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     bool play = m.phase == Phase::Playing;
     bool armed = m.currentWeapon() != kNoWeapon;
@@ -78,6 +163,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     tc.setVisible(kBtnEdit, true);
     tc.setVisible(kBtnPeek, play);
     tc.setVisible(kBtnScopeSel, play && armed);
+    tc.setVisible(kBtnSprint, play);
     tc.setVisible(kBtnSettings, true);
     tc.setVisible(kBtnLobby, m.phase == Phase::Dead && m.deadTime() > 1.2f);
 }
@@ -109,6 +195,12 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
             ui.text(x, cy0 + 2.5f * d, (i % 2 == 0 ? 13.0f : 10.0f) * d, names[i], Color{1, i == 0 ? 0.5f : 1.0f, i == 0 ? 0.4f : 1.0f, al}, 1, false);
         }
         ui.rrect(cx - 1 * d, cy0 + 15 * d, 2 * d, 7 * d, 1 * d, Color{1, 0.9f, 0.2f, 1});
+        if (hx && hx->hasMarker) {   // alfinete da marcacao na bussola (preso na borda quando esta fora de vista)
+            float a = wrapAngle(hx->markerBearing - camHeading);
+            float lim = 0.95f, aa = clampf(a, -lim, lim);
+            float x = cx + aa / lim * (cw * 0.5f - 14 * d);
+            drawPin(ui, x, cy0 + 17 * d, 9.0f * d, std::fabs(a) > lim ? 0.55f : 1.0f);
+        }
     }
 
     // ---- topo direito: FPS e avisos
@@ -170,6 +262,12 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
             float aa = rel + (float(k) - 2.0f) * 0.09f;
             ui.disc(W * 0.5f + std::sin(aa) * R, H * 0.5f - std::cos(aa) * R, (3.4f - std::fabs(float(k) - 2.0f) * 0.5f) * d, Color{1, 0.12f, 0.1f, a});
         }
+    }
+    if (hx && hx->hasMarker && hx->markerOnScreen && scope < kScope2x) {   // alfinete da marcacao no mundo + distancia
+        float x = clampf(hx->markerSX, 24 * d, W - 24 * d), y = clampf(hx->markerSY, 70 * d, H - 60 * d);
+        drawPin(ui, x, y, 18.0f * d);
+        char b[24]; std::snprintf(b, sizeof b, "%d m", int(hx->markerDist + 0.5f));
+        ui.text(x, y + 3 * d, 12 * d, b, kWhite, 1);
     }
     if (hx && play) {
         // nome e vida dos bots
@@ -304,6 +402,11 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
                 ui.text(x, y - r * 0.38f, r * 0.8f, nm, kWhite, 1, false);
                 break;
             }
+            case kBtnSprint: {   // CORRER: acende em verde enquanto corre
+                roundButton(ui, x, y, r, m.sprinting ? Color{0.2f, 0.8f, 0.35f, 0.75f * dim} : Color{1, 1, 1, 0.22f * dim}, held, sel);
+                ui.chevron(x, y, r * 0.9f, Color{1, 1, 1, 0.95f}, true);   // setas duplas para cima
+                break;
+            }
             case kBtnSettings: {
                 roundButton(ui, x, y, r, Color{0, 0, 0, 0.45f}, held, sel);
                 ui.text(x, y - r * 0.40f, r * 0.62f, "SENS", kWhite, 1, false);
@@ -346,7 +449,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
         }
         ui.text(W * 0.5f, 102 * d, 13 * d, "Arraste os botões (inclusive o de tiro) · toque num botão e use - / + para o tamanho", Color{1, 1, 1, 0.95f}, 1);
         if (tc.selected() >= 0) {
-            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD", "Olhadinha", "Trocar mira", "Ajustes", "Lobby"};
+            static const char* nm[kBtnCount] = {"Tiro", "Tiro 2", "Pulo", "Agachar", "Deitar", "Recarregar", "Mira", "Pegar", "Curar", "Arma 1", "Arma 2", "HUD", "Olhadinha", "Trocar mira", "Ajustes", "Lobby", "Correr"};
             char b[64]; std::snprintf(b, sizeof b, "Selecionado: %s (raio %d dp)", nm[tc.selected()], int(tc.config(tc.selected()).sizeDp + 0.5f));
             ui.text(W * 0.5f, 120 * d, 13 * d, b, Color{1, 0.9f, 0.4f, 1}, 1);
         }

@@ -31,7 +31,10 @@ struct SceneExtras {
 
 class Renderer {
 public:
-    bool init(const World& world, Quality quality = Quality::Medium);
+    bool init(const World& world, Quality quality = Quality::Medium);   // tudo de uma vez
+    // inicializacao em etapas (tela de carregamento): chame com stage = 0..kInitStages-1, em ordem
+    static constexpr int kInitStages = 5;
+    bool initStage(const World& world, Quality quality, int stage);
     void shutdown();
     void resize(int width, int height);
     void setQuality(Quality q);

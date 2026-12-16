@@ -233,6 +233,15 @@ int main(int argc, char** argv) {
         {   // lobby: principal e abas
             auto lrun = [&](int n) { for (int i = 0; i < n; ++i) gs.update(1.0f / 60.0f); };
             auto lsnap = [&](const char* name) { for (int f = 0; f < 2; ++f) gs.render(); glFinish(); save((outDir + "/" + name + ".png").c_str(), W, H); };
+            {   // carregamento da abertura (imagem 2)
+                int f = 0, shots = 0;
+                for (; gs.loading() && f < 3000; ++f) {
+                    gs.update(1.0f / 60.0f); gs.render(); glFinish();
+                    if ((f == 1 && shots == 0) || (f == 50 && shots == 1) || (f == 100 && shots == 2)) { save((outDir + "/ld_start_" + std::to_string(shots) + ".png").c_str(), W, H); ++shots; }
+                }
+                std::fprintf(stderr, "abertura: carregamento terminou em %d quadros (%.1f s simulados), loading=%d\n", f, f / 60.0f, int(gs.loading()));
+                lsnap("ld_start_fade");
+            }
             lrun(90); lsnap("lb_main");
             Lobby::Panel ps[] = {Lobby::kWeapons, Lobby::kVault, Lobby::kCharacter, Lobby::kProfile, Lobby::kMissions, Lobby::kShop};
             const char* pn[] = {"lb_armas", "lb_cofre", "lb_personagem", "lb_perfil", "lb_missoes", "lb_loja"};
@@ -240,8 +249,14 @@ int main(int argc, char** argv) {
             gs.lobby().openPanel(Lobby::kPanelNone);
             // toca no JOGAR (canto inferior direito, como na imagem de referencia 1672x941)
             float jx = W * 1500.0f / 1672.0f, jy = H * 835.0f / 941.0f;
-            gs.controls().onDown(7, jx, jy); gs.controls().onUp(7); lrun(3);
-            std::fprintf(stderr, "lobby: apos tocar em JOGAR inLobby=%d (esperado 0)\n", int(gs.inLobby()));
+            gs.controls().onDown(7, jx, jy); gs.controls().onUp(7);
+            int f = 0;
+            for (; (gs.loading() || f < 2) && f < 3000; ++f) {
+                gs.update(1.0f / 60.0f); gs.render(); glFinish();
+                if (f == 40) save((outDir + "/ld_match_0.png").c_str(), W, H);
+                if (f == 110) save((outDir + "/ld_match_1.png").c_str(), W, H);
+            }
+            std::fprintf(stderr, "partida: carregamento terminou em %d quadros (%.1f s), inLobby=%d (esperado 0)\n", f, f / 60.0f, int(gs.inLobby()));
         }
         Match& m = gs.match(); Player& pl = gs.player(); OrbitCamera& cam = gs.camera(); World& wd = gs.world();
         Vec3 sp = wd.demoCenter(); sp.y = wd.groundHeight(sp.x, sp.z);
@@ -273,6 +288,28 @@ int main(int argc, char** argv) {
         m.scopeSel = 2; run(90); snap("sc_4x");
         m.current = 1; run(90); snap("sc_awm");
         m.scoped = false; m.current = 0; run(60);
+        m.botsFrozen = true; face(0.0f); run(30);
+        gs.controls().onDown(9, gs.controls().cx(kBtnSprint), gs.controls().cy(kBtnSprint)); gs.controls().onUp(9); run(50);
+        std::fprintf(stderr, "correr: sprinting=%d\n", int(m.sprinting)); snap("sc_run");
+        gs.controls().onDown(10, 150.0f, 560.0f); gs.controls().onMove(10, 170.0f, 480.0f); run(30);   // analogico: para de correr
+        std::fprintf(stderr, "apos analogico: sprinting=%d\n", int(m.sprinting)); gs.controls().onUp(10); run(30);
+        {   // mapa grande: toque no minimapa -> abre; toque no mapa -> marca; fechar -> marcacao no minimapa/bussola/tela
+            Match& mm = gs.match();
+            face(aim); run(10);
+            gs.controls().onDown(12, 72.0f * 1.6f, 72.0f * 1.6f); gs.controls().onUp(12); run(3);
+            std::fprintf(stderr, "mapa: aberto=%d (esperado 1)\n", int(gs.mapOpen()));
+            snap("sc_mapa");
+            MapLayout L = Hud::mapLayout(float(W), float(H), 1.6f);
+            float tx = L.x + L.s * 0.70f, ty = L.y + L.s * 0.42f;
+            gs.controls().onDown(13, tx, ty); gs.controls().onUp(13); run(3);
+            std::fprintf(stderr, "marcacao: %d em (%.0f, %.0f) dist %.0f m\n", int(mm.hasMarker), mm.markerX, mm.markerZ, mm.markerDistance(gs.player().pos));
+            snap("sc_mapa_marcado");
+            gs.controls().onDown(14, L.closeX, L.closeY); gs.controls().onUp(14); run(3);
+            std::fprintf(stderr, "mapa fechado=%d, marcacao continua=%d\n", int(!gs.mapOpen()), int(mm.hasMarker));
+            Vec3 d = Vec3(mm.markerX, 0, mm.markerZ) - gs.player().pos; face(std::atan2(-d.x, -d.z) + 0.25f); run(20);
+            snap("sc_marcacao_hud");
+            mm.clearMarker();
+        }
         gs.controls().openSettings(); run(2); snap("sc_settings");
         gs.controls().onDown(1, 1.0f, 1.0f); gs.controls().onUp(1);
     }

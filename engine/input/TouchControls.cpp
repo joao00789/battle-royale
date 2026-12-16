@@ -26,6 +26,7 @@ const HudButtonCfg kDefault[kBtnCount] = {
     {0.690f, 0.50f, 20.0f},  // trocar mira
     {0.905f, 0.08f, 17.0f},  // ajustes
     {0.500f, 0.60f, 28.0f},  // voltar ao lobby (so aparece ao morrer)
+    {0.640f, 0.70f, 22.0f},  // correr
 };
 }  // namespace
 
@@ -145,6 +146,7 @@ void TouchControls::press(int b) {
         case kBtnHeal: qHeal_ = true; break;
         case kBtnScopeSel: qScopeSel_ = true; break;
         case kBtnLobby: leaveRequested_ = true; break;
+        case kBtnSprint: qSprint_ = true; break;
         case kBtnSlot1: qSlot_ = 0; break;
         case kBtnSlot2: qSlot_ = 1; break;
         default: break;
@@ -195,6 +197,7 @@ void TouchControls::onDown(int id, float x, float y) {
         return;
     }
     if (b == kBtnEdit) { editing_ = true; selected_ = kBtnFire; p->role = Role::None; return; }
+    if (b < 0 && mapButton_ && std::hypot(x - kMinimapCenterDp * dp_, y - kMinimapCenterDp * dp_) < kMinimapRadiusDp * dp_) { qMap_ = true; p->role = Role::None; return; }
     if (b >= 0) {
         p->role = Role::Button; p->btn = b;
         press(b);
@@ -280,11 +283,11 @@ TouchState TouchControls::consume() {
         s.lookDX = lookDX_; s.lookDY = lookDY_;
         s.jump = qJump_; s.jumpHeld = held_[kBtnJump];
         s.fire = held_[kBtnFire] || held_[kBtnFire2];
-        s.peek = held_[kBtnPeek]; s.scopeSel = qScopeSel_;
+        s.peek = held_[kBtnPeek]; s.scopeSel = qScopeSel_; s.sprint = qSprint_;
         s.crouch = qCrouch_; s.prone = qProne_; s.reload = qReload_; s.scope = qScope_; s.pickup = qPickup_; s.heal = qHeal_; s.slot = qSlot_;
     }
     lookDX_ = lookDY_ = 0;
-    qScopeSel_ = false;
+    qScopeSel_ = false; qSprint_ = false;
     qJump_ = qCrouch_ = qProne_ = qReload_ = qScope_ = qPickup_ = qHeal_ = false;
     qSlot_ = -1;
     return s;

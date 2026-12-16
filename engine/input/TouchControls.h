@@ -6,7 +6,7 @@ namespace br {
 
 // Botoes do HUD (estilo Free Fire). Todos (menos kEdit) podem ser movidos e redimensionados no modo de edicao.
 enum HudButton { kBtnFire = 0, kBtnFire2, kBtnJump, kBtnCrouch, kBtnProne, kBtnReload, kBtnScope, kBtnPickup, kBtnHeal, kBtnSlot1, kBtnSlot2, kBtnEdit,
-                 kBtnPeek, kBtnScopeSel, kBtnSettings, kBtnLobby, kBtnCount };   // olhadinha, trocar mira (ponto vermelho/2x/4x), ajustes
+                 kBtnPeek, kBtnScopeSel, kBtnSettings, kBtnLobby, kBtnSprint, kBtnCount };   // olhadinha, trocar mira (ponto vermelho/2x/4x), ajustes
 
 struct TouchState {
     float moveX = 0, moveY = 0;    // analogico: x direita, y frente (-1..1)
@@ -22,6 +22,7 @@ struct TouchState {
     bool heal = false;             // borda
     bool peek = false;             // olhadinha segurada (camera livre, o personagem nao gira)
     bool scopeSel = false;         // borda: troca a mira (ponto vermelho -> 2x -> 4x)
+    bool sprint = false;           // borda: botao CORRER (liga/desliga a corrida)
     int slot = -1;                 // borda: 0 ou 1 = trocar para a arma do slot; -1 nenhum
 };
 
@@ -71,6 +72,10 @@ public:
 
     // tela de ajustes (sensibilidade 0-200)
     bool settingsOpen() const { return settingsOpen_; }
+    // minimapa tocavel: centro/raio em dp a partir do canto superior esquerdo (mesmos valores usados para desenhar)
+    static constexpr float kMinimapCenterDp = 72.0f, kMinimapRadiusDp = 58.0f;
+    void setMapButton(bool on) { mapButton_ = on; }
+    bool takeMapOpen() { bool r = qMap_; qMap_ = false; return r; }
     const GameSettings& settings() const { return settings_; }
     GameSettings& settingsMutable() { return settings_; }
     const std::vector<SettingsRow>& settingsRows() const { return rows_; }
@@ -120,7 +125,7 @@ private:
     bool settingsOpen_ = false, qScopeSel_ = false, lobbyMode_ = false, leaveRequested_ = false, lobbyHeld_ = false;
     std::vector<float> taps_;
     float lobbyDragDX_ = 0.0f;
-    bool qJump_ = false, qCrouch_ = false, qProne_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false;
+    bool qJump_ = false, qCrouch_ = false, qProne_ = false, qReload_ = false, qScope_ = false, qPickup_ = false, qHeal_ = false, qSprint_ = false, qMap_ = false, mapButton_ = false;
     int qSlot_ = -1;
 };
 

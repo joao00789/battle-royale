@@ -56,6 +56,15 @@ public:
     // camYaw/camForward/camPos: camera atual (a mira e o centro da tela). muzzle: ponta do cano em coordenadas do mundo.
     void update(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
 
+    // marcacao do mapa (um ponto por vez): aparece no mapa grande, no minimapa, na bussola e na tela
+    bool hasMarker = false; float markerX = 0.0f, markerZ = 0.0f;
+    void setMarker(float x, float z) { hasMarker = true; markerX = x; markerZ = z; }
+    void clearMarker() { hasMarker = false; }
+    float markerDistance(const Vec3& from) const { return hasMarker ? std::hypot(markerX - from.x, markerZ - from.z) : 0.0f; }
+    // rota do aviao (mapa grande)
+    const Vec3& planeRouteStart() const { return planeStart_; }
+    const Vec3& planeRouteEnd() const { return planeEnd_; }
+
     Phase phase = Phase::Plane;
     // aviao
     Vec3 planePos; float planeYaw = 0.0f, propAngle = 0.0f;
@@ -84,6 +93,8 @@ public:
     bool hitKill = false;              // o ultimo acerto eliminou o bot
     float hurtHeading = 0.0f, hurtT = 0.0f;   // direcao (0 = norte, + leste) de quem atirou em voce
     float aimAssist = 0.85f;           // forca fixa do puxao (nao e ajuste do jogador; so os testes mudam)
+    int assistLockDbg() const { return assistLock_; }
+    bool sprinting = false;            // correndo (botao CORRER)
     bool crosshairRed = false;         // ha bot perto da mira (a mira fica vermelha)
     int headshots = 0, botCount = 6;
     float assistYaw = 0.0f, assistPitch = 0.0f;   // puxao da mira neste quadro (rad): somar ao yaw/pitch da camera
@@ -118,6 +129,8 @@ private:
     Vec3 planeStart_, planeEnd_;
     int stanceGoal_ = 0; float stanceTimer_ = 0.0f;
     float fireHeldT_ = 0.0f, deadT_ = 0.0f;
+    bool sprintAuto_ = false;   // corrida automatica para frente (sem analogico)
+    int assistLock_ = -1;       // bot travado pela mira assistida enquanto o tiro esta apertado
     float planeT_ = 0.0f, cooldown_ = 0.0f, reloadT_ = -1.0f, aimTimer_ = 0.0f, freefallT_ = 0.0f, speed_ = 0.0f, vy_ = 0.0f;
     bool grounded_ = true, swimming_ = false;
     Vec3 lastPos_;

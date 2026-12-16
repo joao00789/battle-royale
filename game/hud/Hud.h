@@ -17,10 +17,19 @@ struct HudExtras {
     float scopeBlend = 0.0f; // 0..1: quanto da visao pela luneta ja esta valendo
     std::vector<HudBotLabel> labels;
     std::vector<HudPop> pops;
+    // marcacao do mapa: direcao (rad, 0 = norte) e distancia (m); se aparece na tela, posicao em pixels
+    bool hasMarker = false; float markerBearing = 0.0f, markerDist = 0.0f;
+    bool markerOnScreen = false; float markerSX = 0.0f, markerSY = 0.0f;
 };
+
+// mapa grande (aberto ao tocar no minimapa)
+struct MapLayout { float x, y, s; float closeX, closeY, closeR; float remX, remY, remW, remH; };
 
 class Hud {
 public:
+    static MapLayout mapLayout(float W, float H, float dp);
+    static void drawMap(UiRenderer& ui, float W, float H, float dp, const Match& m, const Vec3& playerPos, float playerYaw, float time);
+    static void drawPin(UiRenderer& ui, float x, float y, float size, float alpha = 1.0f);   // alfinete vermelho; a ponta fica em (x, y)
     static void drawSettingsPanel(UiRenderer& ui, const TouchControls& tc);   // tela de ajustes (usada no jogo e no lobby)
     static void updateVisibility(TouchControls& tc, const Match& m);
     // minimapa: ui.setMinimap ja foi chamado; camHeading = angulo (rad) da camera, 0 = norte (-z), positivo para leste (+x)

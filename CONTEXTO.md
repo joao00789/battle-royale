@@ -83,3 +83,21 @@
 - **Testes** ([18]): mira vermelha, perfil/persistencia, loadout do lobby, toque x arrasto, "Sair da partida". Harness `SCENE=1` gera `lb_*.png` (lobby/abas) e `sc_*.png`.
 - **NAO testado**: build Android (NDK), FPS/memoria no aparelho, toque real. Verificado so por Mesa llvmpipe no PC.
 - **Pendencias**: lojas/passe/eventos/lab/amigos sao placeholders; resgatar missoes; multiplayer; animacao de strafe.
+
+## v0.7.1 (2026-12-16) — botao CORRER + mira assistida que trava no peito
+- **Botao CORRER** (`kBtnSprint`, padrao fx 0.64 / fy 0.70, aparece em partida; setas duplas, fica verde correndo). Regras em `Match::playing`: sem analogico = corre sozinho para frente (`sprintAuto_`); com analogico ja segurado = corre na direcao dele e soltar o analogico para. Mexer no analogico (modo auto), pular, agachar, deitar, atirar ou nadar cancelam (`sprinting=false`). A antiga regra "analogico > 88% = correr" foi removida: so o botao corre; o analogico sozinho anda (4.8 m/s, correndo 8.2 m/s).
+- **Transicao andar<->correr**: `Player::runBlend_` mistura a velocidade (taxa 7/s); o `Animator` ja escolhe andar/correr pela velocidade medida, entao a pose faz a transicao suave.
+- **Mira assistida com TRAVA**: `Match::assistLock_`. Com o tiro apertado e mira vermelha (bot perto), puxa ao PEITO (taxa 34/s, 1.6x nos primeiros 0.25 s), gruda quando erro < 1.1 graus e ACOMPANHA o bot ate soltar o tiro (solta se o bot morre, sai de vista/parede ou passa de 26 graus). Nao trava se a mira ja estava na cabeca ao comecar. `crosshairRed` fica true enquanto travado. `GameScene`: o arrasto do dedo so reduz o puxao (60%) se passar de 1800 px/s.
+- **Testes**: [19] correr (8.2 m/s, transicao, analogico cancela), [19b] pulo/agachar/tiro cancelam, [19c] bot andando de lado: travou em 0.02 s e ficou no peito 169/169 quadros (erro max 0.03 graus). Harness SCENE gera `sc_run.png`.
+- **NAO testado**: Android (NDK), FPS/memoria no aparelho, toque real (posicao do botao CORRER ainda a conferir; pode mover no modo HUD).
+
+## v0.8 (2026-12-16) — telas de loading + mapa grande com marcacao
+- **Assets novos** (`android/app/src/main/assets`): `loading_start.jpg` (imagem 2 do usuario, abertura do jogo), `loading_match.jpg` (imagem 3, inicio da partida), `logo.png` (logo RUFIRE recortado da imagem 1 com transparencia; "BATTLE ROYALE" e desenhado como texto).
+- **`game/scenes/LoadingScreen.*`**: layout da imagem 1 (logo, rotulo, barra vermelha com brilho, %, "Dica:" rotativa). Escala u=H/941, fundo "cover".
+- **Abertura**: `GameScene::init()` so carrega fundo+logo; o resto roda em etapas em `update()` (`bootStep`): gerar mundo -> 5 etapas do `Renderer::initStage` (kInitStages=5) -> lobby/perfil/minimapa. A barra e real (alvo por etapa, suavizada); minimo 1.8 s; depois a tela some em fade (0.5 s) sobre o lobby. A etapa seguinte so roda depois de desenhar o progresso atual.
+- **Partida**: JOGAR -> `beginMatchLoading()` (fundo imagem 3): etapa 0 `startMatch()`, minimo 2.3 s, fade para o jogo. Textura de fundo liberada depois do fade (`UiRenderer::releaseLoadingImage`).
+- **UiRenderer**: texturas 2/3/4 (abertura/partida/logo), 5 = minimapa em `image()`; `clear()`; minimapa agora 384x384 com mipmaps.
+- **Mapa grande**: tocar no minimapa (`TouchControls::kMinimapCenterDp/kMinimapRadiusDp`, `setMapButton`, `takeMapOpen`) abre `Hud::drawMap` (grade A-H/1-8, voce, casas, rota do aviao, botao X). O jogo continua rodando com entrada vazia (modo toque do `TouchControls`). Tocar no mapa cria a marcacao (`Match::setMarker`, uma por vez); tocar na marcacao ou "Remover marcacao" apaga.
+- **Marcacao visivel fora do mapa**: alfinete + distancia no minimapa, alfinete na bussola (preso na borda se fora de vista) e alfinete 3D na tela com distancia (`HudExtras::hasMarker...`, `Hud::drawPin`). Reseta a cada partida.
+- **Testes**: [20] marcacao/minimapa; harness SCENE gera `ld_start_*`, `ld_match_*`, `sc_mapa*`, `sc_marcacao_hud`.
+- **NAO testado**: Android (NDK), tempo real de carregamento e memoria no aparelho (cada etapa bloqueia o quadro: a barra anda entre etapas, nao dentro delas), toque real.

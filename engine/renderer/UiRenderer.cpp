@@ -124,7 +124,7 @@ bool UiRenderer::init() {
 }
 
 void UiRenderer::shutdown() {
-    font_.destroy(); bg_.destroy(); icons_.destroy(); lobbyLoaded_ = 0; textShader_.destroy();
+    font_.destroy(); bg_.destroy(); icons_.destroy(); loadStart_.destroy(); loadMatch_.destroy(); logo_.destroy(); lobbyLoaded_ = 0; textShader_.destroy();
     if (textVbo_) glDeleteBuffers(1, &textVbo_);
     if (textVao_) glDeleteVertexArrays(1, &textVao_);
     textVbo_ = textVao_ = 0;
@@ -138,7 +138,8 @@ void UiRenderer::setMinimap(const std::vector<uint8_t>& rgba, int size) {
     if (!minimapTex_) glGenTextures(1, &minimapTex_);
     glBindTexture(GL_TEXTURE_2D, minimapTex_);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -189,10 +190,9 @@ bool UiRenderer::loadLobbyAssets() {
 }
 
 void UiRenderer::image(int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color& tint, float radius) {
-    const Texture& t = tex == 0 ? bg_ : icons_;
-    if (!t.valid()) return;
     flushText();
-    t.bind(0);
+    if (tex == 5) { if (!minimapTex_) return; glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, minimapTex_); }
+    else { const Texture* t = texOf(tex); if (!t || !t->valid()) return; t->bind(0); }
     glUniform1i(uMode_, 7);
     glUniform2f(uCenter_, x + w * 0.5f, y + h * 0.5f);
     glUniform2f(uHalf_, w * 0.5f, h * 0.5f);
@@ -200,6 +200,22 @@ void UiRenderer::image(int tex, float x, float y, float w, float h, float u0, fl
     glUniform4f(uUV_, u0, v0, u1, v1);
     glUniform1f(uRad_, std::fmin(radius, std::fmin(w, h) * 0.5f));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+bool UiRenderer::loadLoadingAssets() {
+    bool ok = loadStart_.loadImage("loading_start.jpg", 1, false);
+    ok = logo_.loadImageRGBA("logo.png") && ok;
+    return ok;
+}
+
+bool UiRenderer::loadMatchLoadingImage() { return loadMatch_.valid() || loadMatch_.loadImage("loading_match.jpg", 1, false); }
+
+void UiRenderer::releaseLoadingImage(int tex) { if (tex == 2) loadStart_.destroy(); else if (tex == 3) loadMatch_.destroy(); }
+
+void UiRenderer::clear(int width, int height, float r, float g, float b) {
+    glViewport(0, 0, width, height);
+    glClearColor(r, g, b, 1.0f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 }
 
 void UiRenderer::icon(int id, float cx, float cy, float size, const Color& tint) {

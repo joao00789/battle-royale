@@ -26,6 +26,7 @@ private:
     void resolveCollisions(const World& w);
 
     float velY_ = 0.0f;
+    float runBlend_ = 0.0f;   // 0 = andando, 1 = correndo (mistura suave da velocidade)
     bool swimming_ = false;
     bool climbing_ = false;   // saindo da agua: sobe suavemente ate a margem
     float swimTime_ = 0.0f;

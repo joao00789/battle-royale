@@ -29,6 +29,8 @@ public:
     OrbitCamera& camera() { return camera_; }
     World& world() { return world_; }
     bool inLobby() const { return inLobby_; }
+    bool loading() const { return loadMode_ != kLoadNone; }
+    bool mapOpen() const { return mapOpen_; }
     Lobby& lobby() { return lobby_; }
     Profile& profile() { return profile_; }
     void startMatch();   // usado pelo botao JOGAR e pelo harness
@@ -37,6 +39,13 @@ private:
     void buildMinimap();
     void updateLobby(float dt);
     void renderLobby();
+    void renderScene();
+    void updateLoading(float dt);
+    void bootStep();
+    void matchStep();
+    void beginMatchLoading();
+    void drawLoadingFrame(int tex, float alpha);
+    void handleMapTaps();
     void leaveMatch();
     bool project(const Mat4& viewProj, const Vec3& p, float& x, float& y) const;
 
@@ -49,6 +58,11 @@ private:
     Match match_;
     Lobby lobby_;
     Profile profile_;
+    enum LoadMode { kLoadNone = 0, kLoadBoot, kLoadMatch };
+    int loadMode_ = kLoadBoot, loadStage_ = 0, tipIdx_ = 0, fadeTex_ = 2;
+    float loadTime_ = 0.0f, loadTarget_ = 0.0f, loadShown_ = 0.0f, tipTimer_ = 0.0f, fadeAlpha_ = 0.0f;
+    bool loadDrawn_ = false, loadFailed_ = false;
+    bool mapOpen_ = false;
     bool inLobby_ = true, wasDead_ = false;
     float lobbyYaw_ = 0.0f, lobbyIdle_ = 0.0f;
     int lastKills_ = 0, lastHeads_ = 0;

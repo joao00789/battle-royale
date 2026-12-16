@@ -470,6 +470,85 @@ int main() {
         std::printf("[18d] botao 'Sair da partida' nos ajustes: %d, pedido de sair: %d\n", int(hasLeave), int(tc.takeLeaveRequest()));
         CHECK(hasLeave, "sair da partida");
     }
+    {   // [19] botao CORRER e trava da mira assistida no peito
+        Match m; m.init(w, false); Player pl; Vec3 sp = w.demoCenter(); sp.y = w.groundHeight(sp.x, sp.z); pl.reset(sp);
+        m.phase = Phase::Playing; m.weapon[0] = kRifle; m.mag[0] = 30; m.reserve = 100; m.current = 0;
+        auto step = [&](TouchState in, int n) { for (int i = 0; i < n; ++i) { m.update(1 / 60.f, in, 0, pl.pos + Vec3(0, 1.6f, 0), Vec3(0, 0, -1), pl.pos, pl, w); in.sprint = in.jump = in.crouch = in.prone = false; } };
+        TouchState idle, spr; spr.sprint = true;
+        step(idle, 30); Vec3 p0 = pl.pos;
+        step(spr, 1);
+        step(idle, 90); float runDist = std::hypot(pl.pos.x - p0.x, pl.pos.z - p0.z); float vRun = 0; { Vec3 a = pl.pos; step(idle, 6); vRun = std::hypot(pl.pos.x - a.x, pl.pos.z - a.z) / 0.1f; }
+        bool wasRunning = m.sprinting;
+        TouchState joy; joy.moveY = 1.0f;   // mexe no analogico -> para de correr e anda
+        step(joy, 1); bool stopped = !m.sprinting;
+        float vMid = 0; { Vec3 a = pl.pos; step(joy, 3); vMid = std::hypot(pl.pos.x - a.x, pl.pos.z - a.z) / 0.05f; }
+        step(joy, 60); float vWalk = 0; { Vec3 a = pl.pos; step(joy, 6); vWalk = std::hypot(pl.pos.x - a.x, pl.pos.z - a.z) / 0.1f; }
+        std::printf("[19] correr: andou %.1f m em 1,5 s (v=%.1f m/s) corrindo=%d | analogico -> parou de correr=%d, v logo apos=%.1f (transicao) -> v andando=%.1f m/s\n", runDist, vRun, int(wasRunning), int(stopped), vMid, vWalk);
+        CHECK(wasRunning && vRun > 7.5f && stopped && vMid > vWalk - 0.1f && vMid < vRun - 0.2f && vWalk > 4.3f && vWalk < 5.2f, "correr/andar");
+        // pular, agachar e atirar tambem cancelam
+        TouchState jmp; jmp.jump = true; TouchState cr; cr.crouch = true; TouchState fr; fr.fire = true;
+        bool cj, cc, cf;
+        step(spr, 1); step(idle, 5); cj = m.sprinting; step(jmp, 1); cj = cj && !m.sprinting;
+        step(idle, 60); step(spr, 1); step(idle, 5); cc = m.sprinting; step(cr, 1); cc = cc && !m.sprinting;
+        step(cr, 1); step(idle, 120); step(spr, 1); step(idle, 5); cf = m.sprinting; step(fr, 1); cf = cf && !m.sprinting;
+        std::printf("[19b] corrida cancelada por pulo=%d, agachar=%d, tiro=%d\n", int(cj), int(cc), int(cf));
+        CHECK(cj && cc && cf, "cancelar corrida");
+        // mira assistida: trava no peito e ACOMPANHA o bot que anda de lado
+        Player pl2; pl2.reset(sp); Match a; a.init(w, false); a.phase = Phase::Playing; a.spawnBots(sp, w); a.botsFrozen = true; a.botDamageScale = 0.0f; a.botRespawn = false;
+        for (size_t i = 1; i < a.bots.size(); ++i) { a.bots[i].alive = false; a.bots[i].respawnT = 1e9f; }
+        a.weapon[0] = kRifle; a.mag[0] = 30; a.reserve = 300; a.current = 0;
+        Vec3 eye = pl2.pos + Vec3(0, 1.6f, 0), spot; bool found = false;
+        for (int i = 0; i < 72 && !found; ++i) {
+            float ang = i * 0.0873f; Vec3 p2 = pl2.pos + Vec3(std::sin(ang) * 22.0f, 0, std::cos(ang) * 22.0f);
+            float h = w.terrainHeight(p2.x, p2.z); if (!(h > 1.5f && w.waterDistance(p2.x, p2.z, h) > 4.0f)) continue;
+            p2.y = w.groundHeight(p2.x, p2.z); Vec3 hit; Vec3 d = normalize(p2 + Vec3(0, 1.0f, 0) - eye);
+            if (raycastWorld(w, eye, d, length(p2 + Vec3(0, 1.0f, 0) - eye) - 0.3f, hit)) continue;
+            Vec3 vv = p2 - eye; Vec3 sd = normalize(Vec3(-vv.z, 0, vv.x)); bool clear = true;
+            for (int k = -5; k <= 5; ++k) {   // visao livre em toda a trajetoria lateral
+                Vec3 q = p2 + sd * (k * 0.5f); q.y = w.groundHeight(q.x, q.z);
+                Vec3 dd = normalize(q + Vec3(0, 1.25f, 0) - eye);
+                if (raycastWorld(w, eye, dd, length(q + Vec3(0, 1.25f, 0) - eye) - 0.6f, hit)) clear = false;
+                for (const CircleCollider& c : w.circles()) if (std::hypot(c.x - q.x, c.z - q.z) < 1.2f) clear = false;
+            }
+            if (!clear) continue;
+            spot = p2; found = true;
+        }
+        CHECK(found, "sem trajetoria livre para o teste [19c]");
+        Bot& b = a.bots[0]; b.body.reset(spot); b.alive = true; b.health = 100.0f; b.crouch = false;
+        Vec3 chest0 = spot + Vec3(0, 1.25f, 0), v0 = chest0 - eye;
+        float yaw = std::atan2(-v0.x, -v0.z) + 0.06f, pitch = -std::asin(v0.y / length(v0));   // erro inicial ~3,4 graus
+        Vec3 side = normalize(Vec3(-v0.z, 0, v0.x));
+        TouchState f; f.fire = true; float maxErr = 0, firstOn = -1; int framesOn = 0, total = 0;
+        for (int i = 0; i < 180; ++i) {
+            b.health = 100.0f; Vec3 bp = spot + side * (std::sin(i * 0.05f) * 2.5f); bp.y = w.groundHeight(bp.x, bp.z); b.body.pos = bp;
+            Vec3 fw(-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+            a.update(1 / 60.f, f, 0, eye, fw, eye, pl2, w);
+            if (a.assistActive) { yaw += a.assistYaw; pitch += a.assistPitch; }
+            Vec3 fw2(-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+            float err = std::acos(clampf(dot(fw2, normalize(bp + Vec3(0, 1.25f, 0) - eye)), -1.0f, 1.0f));
+            if (getenv("DBG19")) std::printf("  i=%d err=%.2f act=%d lock=%d red=%d alive=%d\n", i, err * 57.2958f, int(a.assistActive), a.assistLockDbg(), int(a.crosshairRed), int(b.alive));
+            if (i > 10) { ++total; if (err < 0.03f) ++framesOn; maxErr = std::max(maxErr, err); }
+            if (firstOn < 0 && err < 0.02f) firstOn = i / 60.0f;
+            if (!b.alive) break;
+        }
+        std::printf("[19c] assistida com bot andando: chegou no peito em %.2f s | depois ficou no peito em %d/%d quadros (erro maximo %.2f graus) | bot vivo=%d vida=%.0f\n", firstOn, framesOn, total, maxErr * 57.2958f, int(b.alive), b.health);
+        CHECK(firstOn >= 0 && firstOn < 0.3f && (!b.alive || framesOn >= total * 95 / 100), "mira nao ficou no peito");
+    }
+    {   // [20] marcacao do mapa e toque no minimapa
+        Match m; m.init(w, false);
+        bool sem = !m.hasMarker;
+        m.setMarker(300.0f, -400.0f);
+        float dist = m.markerDistance(Vec3(0, 0, 0));
+        m.init(w, false);
+        bool resetou = !m.hasMarker;
+        TouchControls tc; tc.setScreen(1280, 720, 1.6f);
+        float c = TouchControls::kMinimapCenterDp * 1.6f;
+        tc.setMapButton(false); tc.onDown(1, c, c); tc.onUp(1); bool semBotao = !tc.takeMapOpen();
+        tc.setMapButton(true);  tc.onDown(2, c, c); tc.onUp(2); bool abriu = tc.takeMapOpen();
+        tc.onDown(3, c + (TouchControls::kMinimapRadiusDp + 12.0f) * 1.6f, c); tc.onUp(3); bool fora = !tc.takeMapOpen();
+        std::printf("[20] marcacao: inicio vazio=%d, distancia=%.0f m (esperado 500), reseta ao iniciar=%d | minimapa: desligado=%d, toque abre=%d, toque fora nao abre=%d\n", int(sem), dist, int(resetou), int(semBotao), int(abriu), int(fora));
+        CHECK(sem && std::fabs(dist - 500.0f) < 0.01f && resetou && semBotao && abriu && fora, "marcacao/minimapa");
+    }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;
 }

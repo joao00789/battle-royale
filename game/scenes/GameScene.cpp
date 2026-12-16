@@ -1,29 +1,95 @@
 #include "scenes/GameScene.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include "character/CharacterRenderer.h"
 #include "core/Log.h"
 #include "hud/Hud.h"
+#include "scenes/LoadingScreen.h"
 
 namespace br {
 
 bool GameScene::init() {
-    if (!worldReady_) {
-        world_.generate(20261212u);
-        player_.reset(world_.spawn());
-        camera_.setYaw(world_.spawnYaw());  // comeca na area de demonstracao (lago + vegetacao + vila)
-        match_.init(world_);
-        worldReady_ = true;
-        LOGI("Mundo gerado: %zu objetos, %zu vilas", world_.props().size(), world_.villages().size());
-    }
-    if (!renderer_.init(world_, Quality::Medium)) return false;
+    // so o essencial aqui (fundo + logo da tela de carregamento); o resto e carregado em etapas por update() com a barra de progresso
     if (!ui_.init()) return false;
-    ui_.loadLobbyAssets();
-    profile_.load();
-    controls_.setLobbyMode(inLobby_);
-    controls_.loadLayout();  // posicoes salvas dos botoes (pasta gravavel ja definida)
-    buildMinimap();
+    ui_.loadLoadingAssets();
+    loadMode_ = kLoadBoot; loadStage_ = 0; loadTime_ = 0.0f; loadTarget_ = 0.05f; loadShown_ = 0.0f; loadDrawn_ = false; loadFailed_ = false;
+    fadeAlpha_ = 0.0f; tipIdx_ = int(time_ * 7.0f);
     return true;
+}
+
+void GameScene::bootStep() {
+    // alvo da barra depois de cada etapa
+    static const float targets[8] = {0.30f, 0.38f, 0.50f, 0.64f, 0.76f, 0.88f, 1.0f, 1.0f};
+    switch (loadStage_) {
+        case 0:
+            if (!worldReady_) {
+                world_.generate(20261212u);
+                player_.reset(world_.spawn());
+                camera_.setYaw(world_.spawnYaw());  // comeca na area de demonstracao (lago + vegetacao + vila)
+                match_.init(world_);
+                worldReady_ = true;
+                LOGI("Mundo gerado: %zu objetos, %zu vilas", world_.props().size(), world_.villages().size());
+            }
+            break;
+        case 1: case 2: case 3: case 4: case 5:
+            if (!renderer_.initStage(world_, Quality::Medium, loadStage_ - 1)) { LOGE("Falha ao iniciar o renderizador (etapa %d)", loadStage_ - 1); loadFailed_ = true; }
+            break;
+        case 6:
+            ui_.loadLobbyAssets();
+            profile_.load();
+            controls_.setLobbyMode(inLobby_);
+            controls_.loadLayout();  // posicoes salvas dos botoes (pasta gravavel ja definida)
+            buildMinimap();
+            break;
+        default:   // espera o tempo minimo da tela (para dar para ver a arte) e a barra chegar ao fim
+            if (loadTime_ >= 1.8f && loadShown_ > 0.985f) {
+                loadMode_ = kLoadNone; fadeAlpha_ = 1.0f; fadeTex_ = 2;
+                controls_.setLobbyMode(true);
+            }
+            return;
+    }
+    loadTarget_ = targets[loadStage_];
+    ++loadStage_;
+}
+
+void GameScene::beginMatchLoading() {
+    if (loadMode_ != kLoadNone) return;
+    ui_.loadMatchLoadingImage();
+    loadMode_ = kLoadMatch; loadStage_ = 0; loadTime_ = 0.0f; loadTarget_ = 0.2f; loadShown_ = 0.0f; loadDrawn_ = false;
+    tipIdx_ += 1; tipTimer_ = 0.0f;
+}
+
+void GameScene::matchStep() {
+    switch (loadStage_) {
+        case 0: startMatch(); loadTarget_ = 0.68f; break;           // monta a partida (bots, armas escolhidas no lobby, aviao)
+        case 1: loadTarget_ = 1.0f; break;
+        default:
+            if (loadTime_ >= 2.3f && loadShown_ > 0.985f) { loadMode_ = kLoadNone; fadeAlpha_ = 1.0f; fadeTex_ = 3; }
+            return;
+    }
+    ++loadStage_;
+}
+
+void GameScene::updateLoading(float dt) {
+    loadTime_ += dt;
+    tipTimer_ += dt;
+    if (tipTimer_ > 4.0f) { tipTimer_ = 0.0f; ++tipIdx_; }
+    loadShown_ += (loadTarget_ - loadShown_) * (1.0f - std::exp(-7.0f * dt));
+    float x, y;
+    while (controls_.takeTap(x, y)) {}   // toques ignorados durante o carregamento
+    controls_.takeLobbyDrag();
+    if (!loadDrawn_ || loadShown_ < loadTarget_ - 0.12f) return;   // so roda a proxima etapa depois de desenhar o progresso atual
+    loadDrawn_ = false;
+    if (loadMode_ == kLoadBoot) bootStep(); else matchStep();
+}
+
+void GameScene::drawLoadingFrame(int tex, float alpha) {
+    const char* label;
+    if (loadFailed_) label = "Erro ao carregar. Reinicie o jogo.";
+    else if (loadMode_ == kLoadMatch) label = loadShown_ < 0.35f ? "Carregando o mapa..." : (loadShown_ < 0.8f ? "Preparando os jogadores..." : "Embarcando no avião...");
+    else label = loadShown_ < 0.30f ? "Gerando a ilha..." : (loadShown_ < 0.97f ? "Carregando recursos..." : "Tudo pronto!");
+    LoadingScreen::draw(ui_, width_, height_, tex, loadMode_ == kLoadNone ? 1.0f : loadShown_, label, tipIdx_, alpha, time_);
 }
 
 void GameScene::shutdown() {
@@ -39,7 +105,7 @@ void GameScene::resize(int width, int height, float dp) {
 }
 
 void GameScene::buildMinimap() {
-    const int N = 160;
+    const int N = 384;
     minimapSize_ = N;
     minimap_.assign(size_t(N) * N * 4, 255);
     const float half = World::kSize * 0.5f;
@@ -88,7 +154,7 @@ void GameScene::startMatch() {
     camera_.setYaw(world_.spawnYaw());
     peeking_ = returning_ = false;
     lastKills_ = lastHeads_ = 0; wasDead_ = false;
-    inLobby_ = false;
+    inLobby_ = false; mapOpen_ = false;
     controls_.setLobbyMode(false);
     Animator& an = renderer_.character().anim();
     an.emote(Animator::kNoEmote); an.snap();
@@ -97,7 +163,8 @@ void GameScene::startMatch() {
 void GameScene::leaveMatch() {
     profile_.onMatchEnd();
     profile_.save();
-    inLobby_ = true;
+    inLobby_ = true; mapOpen_ = false;
+    controls_.setMapButton(false);
     lobby_.openPanel(Lobby::kPanelNone);
     controls_.setLobbyMode(true);
     renderer_.character().anim().snap();
@@ -108,7 +175,7 @@ void GameScene::updateLobby(float dt) {
     float x, y;
     while (controls_.takeTap(x, y)) {
         int a = lobby_.tap(x, y, profile_);
-        if (a == kLobbyPlay) { startMatch(); return; }
+        if (a == kLobbyPlay) { beginMatchLoading(); return; }
         if (a == kLobbySettings) controls_.openSettings();
     }
     float dx = controls_.takeLobbyDrag();
@@ -121,8 +188,30 @@ void GameScene::updateLobby(float dt) {
     an.update(dt, ai);
 }
 
+void GameScene::handleMapTaps() {
+    const float d = dp_, W = float(width_), H = float(height_);
+    const MapLayout L = Hud::mapLayout(W, H, d);
+    float x, y;
+    while (controls_.takeTap(x, y)) {
+        if (std::hypot(x - L.closeX, y - L.closeY) < L.closeR * 1.4f) { mapOpen_ = false; controls_.setLobbyMode(false); return; }
+        if (match_.hasMarker && x >= L.remX && x <= L.remX + L.remW && y >= L.remY && y <= L.remY + L.remH) { match_.clearMarker(); continue; }
+        if (x >= L.x && x <= L.x + L.s && y >= L.y && y <= L.y + L.s) {
+            const float wx = ((x - L.x) / L.s - 0.5f) * World::kSize, wz = ((y - L.y) / L.s - 0.5f) * World::kSize;
+            const float mx = L.x + (match_.markerX / World::kSize + 0.5f) * L.s, my = L.y + (match_.markerZ / World::kSize + 0.5f) * L.s;
+            if (match_.hasMarker && std::hypot(x - mx, y - my) < 18.0f * d) match_.clearMarker();   // tocar na marcacao remove
+            else match_.setMarker(wx, wz);
+        }
+    }
+    controls_.takeLobbyDrag();
+}
+
 void GameScene::update(float dt) {
     time_ += dt;
+    if (fadeAlpha_ > 0.0f) {
+        fadeAlpha_ -= dt / 0.5f;
+        if (fadeAlpha_ <= 0.0f) { fadeAlpha_ = 0.0f; ui_.releaseLoadingImage(fadeTex_); }
+    }
+    if (loadMode_ != kLoadNone) { updateLoading(dt); return; }
     if (inLobby_) { updateLobby(dt); return; }
     if (dt > 0.0f) fps_ += (1.0f / dt - fps_) * 0.05f;
     // qualidade adaptativa: se o FPS fica abaixo de 30 por 4 s seguidos, desce um nivel (nunca sobe sozinha)
@@ -136,6 +225,11 @@ void GameScene::update(float dt) {
         adaptTimer_ = 0.0f; adaptCooldown_ = 12.0f; fps_ = 45.0f;
     }
     if (controls_.takeLeaveRequest()) { leaveMatch(); return; }
+    if (!mapOpen_) {
+        controls_.setMapButton(!controls_.settingsOpen());
+        if (controls_.takeMapOpen() && !controls_.settingsOpen()) { mapOpen_ = true; controls_.setMapButton(false); controls_.setLobbyMode(true); }
+    }
+    if (mapOpen_) handleMapTaps();
     TouchState in = controls_.consume();
     if (controls_.settingsOpen()) { Hud::updateVisibility(controls_, match_); return; }   // ajustes abertos: jogo pausado
     const GameSettings& gs = controls_.settings();
@@ -187,7 +281,7 @@ void GameScene::update(float dt) {
     }
     match_.update(dt, in, peeking_ ? peekYaw_ : camera_.yaw(), cp.pos, cp.forward, muzzle, player_, world_);
     if (match_.assistActive) {   // puxaozinho da mira assistida (fraco se o jogador esta arrastando rapido a camera)
-        float f = lookRate_ > 700.0f ? 0.35f : 1.0f;
+        float f = lookRate_ > 1800.0f ? 0.6f : 1.0f;
         camera_.addLook(match_.assistYaw * f, match_.assistPitch * f);
     }
     // perfil: abates/cabecas/morte desta partida
@@ -226,6 +320,23 @@ void GameScene::renderLobby() {
 }
 
 void GameScene::render() {
+    if (loadMode_ != kLoadNone) {
+        ui_.clear(width_, height_, 0.0f, 0.0f, 0.0f);
+        ui_.begin(width_, height_);
+        drawLoadingFrame(loadMode_ == kLoadBoot ? 2 : 3, 1.0f);
+        ui_.end();
+        loadDrawn_ = true;
+        return;
+    }
+    renderScene();
+    if (fadeAlpha_ > 0.001f) {   // a tela de carregamento some aos poucos
+        ui_.begin(width_, height_);
+        drawLoadingFrame(fadeTex_, fadeAlpha_);
+        ui_.end();
+    }
+}
+
+void GameScene::renderScene() {
     if (inLobby_) { renderLobby(); return; }
     SceneExtras ex;
     ex.showPlayer = match_.phase != Phase::Plane && !(match_.phase == Phase::Playing && camDist_ < 0.5f);   // luneta: sem o corpo na frente da camera
@@ -259,6 +370,13 @@ void GameScene::render() {
     ui_.disc(mx, my, 5.0f * dp_, Color{1, 1, 1, 1});
     ui_.disc(mx, my, 5.0f * dp_, Color{0.9f, 0.2f, 0.15f, 1}, 0.45f);
     ui_.disc(mx + std::sin(yaw) * 9.0f * dp_, my + std::cos(yaw) * 9.0f * dp_, 2.6f * dp_, Color{1, 0.9f, 0.2f, 1});
+    if (match_.hasMarker) {   // marcacao no minimapa + distancia
+        Hud::drawPin(ui_, cx - R + (match_.markerX / World::kSize + 0.5f) * 2.0f * R, cy - R + (match_.markerZ / World::kSize + 0.5f) * 2.0f * R, 8.0f * dp_);
+        char mb[24]; std::snprintf(mb, sizeof mb, "%d m", int(match_.markerDistance(pos) + 0.5f));
+        float tw = ui_.textWidth(mb, 12.0f * dp_) + 12.0f * dp_;
+        ui_.rrect(cx - tw * 0.5f, cy + R + 5.0f * dp_, tw, 17.0f * dp_, 8.0f * dp_, Color{0, 0, 0, 0.55f});
+        ui_.text(cx, cy + R + 7.5f * dp_, 12.0f * dp_, mb, Color{1, 1, 1, 1}, 1, false);
+    }
     if (match_.phase != Phase::Playing) {  // rota do aviao no minimapa
         float px = cx - R + (match_.planePos.x / World::kSize + 0.5f) * 2.0f * R, pz = cy - R + (match_.planePos.z / World::kSize + 0.5f) * 2.0f * R;
         if (std::hypot(px - cx, pz - cy) < R) ui_.disc(px, pz, 4.0f * dp_, Color{1, 0.8f, 0.1f, 1});
@@ -284,8 +402,15 @@ void GameScene::render() {
                 if (project(vp, p.pos + Vec3(0, age * 0.9f, 0), sx, sy)) hx.pops.push_back({sx + p.dx * 60.0f * dp_, sy, p.dmg, p.head, clampf(p.life * 3.0f, 0.0f, 1.0f), (p.head ? 1.25f : 1.0f) * (1.0f + 0.35f * std::max(0.0f, 1.0f - age * 6.0f))});
             }
         }
+        if (match_.hasMarker) {
+            float dx = match_.markerX - pos.x, dz = match_.markerZ - pos.z;
+            hx.hasMarker = true; hx.markerBearing = std::atan2(dx, -dz); hx.markerDist = std::hypot(dx, dz);
+            hx.markerOnScreen = project(vp, Vec3(match_.markerX, world_.groundHeight(match_.markerX, match_.markerZ) + 2.6f, match_.markerZ), sx, sy);
+            hx.markerSX = sx; hx.markerSY = sy;
+        }
     }
     Hud::draw(ui_, controls_, match_, player_, pos, heading, fps_, alt, &hx);
+    if (mapOpen_) Hud::drawMap(ui_, float(width_), float(height_), dp_, match_, pos, yaw, time_);
     ui_.end();
 }
 

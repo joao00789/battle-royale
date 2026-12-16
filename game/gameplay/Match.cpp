@@ -55,6 +55,7 @@ bool raycastWorld(const World& w, const Vec3& o, const Vec3& d, float maxDist, V
 }
 
 void Match::init(const World& world, bool testLoadout) {
+    sprinting = false; sprintAuto_ = false; assistLock_ = -1; hasMarker = false;
     loot.clear();
     const std::vector<LootSpot>& spots = world.lootSpots();
     for (size_t i = 0; i < spots.size(); ++i) {
@@ -232,9 +233,21 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
     if (aiming) aimTimer_ = 2.5f; else aimTimer_ = std::max(0.0f, aimTimer_ - dt);
     player.speedScale = prone ? 0.25f : crouching ? 0.55f : (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon ? 0.8f : 1.0f);
     float mag01 = std::min(1.0f, std::hypot(in.moveX, in.moveY));
-    bool run = mag01 > 0.88f && stance == 0 && !(in.fire);
+    // CORRER: o botao liga a corrida. Sem analogico = corre sozinho para frente (ate mexer no analogico); com o analogico ja
+    // segurado = corre na direcao dele (soltar o analogico para). Pular, agachar, deitar, atirar ou nadar cancelam.
+    if (in.sprint) {
+        sprinting = !sprinting && stance == 0 && !player.swimming();
+        sprintAuto_ = mag01 < 0.1f;
+    }
+    if (sprinting && (in.jump || in.crouch || in.prone || in.fire || stance != 0 || player.swimming() || (sprintAuto_ ? mag01 > 0.1f : mag01 < 0.1f))) sprinting = false;
+    float mvX = in.moveX, mvY = in.moveY;
+    if (sprinting) {
+        if (sprintAuto_) { mvX = 0.0f; mvY = 1.0f; }
+        else if (mag01 > 0.01f) { mvX /= mag01; mvY /= mag01; }
+    }
+    bool run = sprinting;
     Vec3 before = player.pos;
-    player.update(dt, in.moveX, in.moveY, camYaw, (jumpPressed || (in.jumpHeld && stance == 0)), run, world);
+    player.update(dt, mvX, mvY, camYaw, (jumpPressed || (in.jumpHeld && stance == 0)), run, world);
     if (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon && !player.swimming()) {
         float target = std::atan2(-std::sin(camYaw), -std::cos(camYaw));
         player.yaw += wrapAngle(target - player.yaw) * (1.0f - std::exp(-16.0f * dt));
@@ -291,7 +304,9 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
     crosshairRed = false;
     if (w != kNoWeapon && !player.swimming()) { int ti; float ta; Vec3 td; crosshairRed = findAssistTarget(camPos, camForward, world, ti, ta, td); }
     Vec3 assistDir = camForward; bool assisted = false;
-    if (in.fire && w != kNoWeapon && crosshairRed && !player.swimming() && reloadT_ < 0.0f && mag[current] > 0)
+    if (!in.fire || w == kNoWeapon || reloadT_ >= 0.0f || mag[current] <= 0 || assistLock_ >= int(bots.size())) assistLock_ = -1;
+    if (assistLock_ >= 0) crosshairRed = true;
+    if (in.fire && w != kNoWeapon && (crosshairRed || assistLock_ >= 0) && !player.swimming() && reloadT_ < 0.0f && mag[current] > 0)
         assisted = computeAssist(dt, camPos, camForward, assistDir, world);
     if (w != kNoWeapon) {
         bool wantReload = in.reload || (mag[current] == 0 && in.fire);
@@ -483,18 +498,36 @@ bool Match::findAssistTarget(const Vec3& camPos, const Vec3& fwd, const World& w
     return idx >= 0;
 }
 
-// mira assistida (fixa, nao ajustavel): com o tiro apertado e a mira vermelha (bot perto), a mira da um puxaozinho ate o PEITO.
-// Nao puxa se a mira ja esta na cabeca (deixa o headshot) nem se ja esta em cima do peito. outDir = direcao do tiro com o puxao.
+// mira assistida (fixa, nao ajustavel): com o tiro apertado e a mira vermelha (bot perto), a mira e puxada ate o PEITO e FICA
+// travada nele (acompanha o bot) enquanto o tiro estiver apertado. Se a mira ja estava na cabeca ao comecar, nao puxa (deixa o headshot).
+// outDir = direcao do tiro; assistYaw/assistPitch = quanto a camera deve girar neste quadro.
 bool Match::computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& w) {
-    int best; float bestAng; Vec3 bestDir;
-    if (!findAssistTarget(camPos, fwd, w, best, bestAng, bestDir)) return false;
-    const Bot& b = bots[size_t(best)];
-    float t;
-    if (raySphere(camPos, fwd, b.body.pos + Vec3(0, b.headY(), 0), kBotHeadR + 0.08f, t)) return false;   // ja na cabeca: deixa o jogador
-    if (bestAng < 0.004f) return false;
-    float rate = 16.0f * aimAssist * (fireHeldT_ < 0.18f ? 2.2f : 1.0f);
+    if (aimAssist <= 0.0f) { assistLock_ = -1; return false; }
+    int best = -1; float bestAng = 0.0f; Vec3 bestDir;
+    if (assistLock_ >= 0) {   // ja travado: segue o mesmo bot enquanto vivo, visivel e perto da mira
+        const Bot& lb = bots[size_t(assistLock_)];
+        Vec3 chest = lb.body.pos + Vec3(0, lb.crouch ? 0.85f : 1.25f, 0), v = chest - camPos;
+        float dist = length(v);
+        bool ok = lb.alive && dist > 1.0f;
+        if (ok) {
+            bestDir = v * (1.0f / dist);
+            bestAng = std::acos(clampf(dot(fwd, bestDir), -1.0f, 1.0f));
+            Vec3 hit;
+            ok = bestAng < 0.45f && !raycastWorld(w, camPos, bestDir, dist - 0.6f, hit);
+        }
+        if (ok) best = assistLock_; else assistLock_ = -1;
+    }
+    if (best < 0) {
+        if (!findAssistTarget(camPos, fwd, w, best, bestAng, bestDir)) return false;
+        const Bot& b = bots[size_t(best)];
+        float t;
+        if (raySphere(camPos, fwd, b.body.pos + Vec3(0, b.headY(), 0), kBotHeadR + 0.08f, t)) return false;   // ja na cabeca: deixa o jogador
+        assistLock_ = best;
+    }
+    float rate = 34.0f * aimAssist * (fireHeldT_ < 0.25f ? 1.6f : 1.0f);
     float k = 1.0f - std::exp(-rate * dt);
-    outDir = normalize(fwd + (bestDir - fwd) * k);
+    if (bestAng < 0.02f) { k = 1.0f; }   // praticamente no peito: gruda
+    outDir = bestAng < 0.02f ? bestDir : normalize(fwd + (bestDir - fwd) * k);
     float yawNow = std::atan2(-fwd.x, -fwd.z), pitchNow = -std::asin(clampf(fwd.y, -1.0f, 1.0f));
     float yawT = std::atan2(-bestDir.x, -bestDir.z), pitchT = -std::asin(clampf(bestDir.y, -1.0f, 1.0f));
     assistYaw = wrapAngle(yawT - yawNow) * k;

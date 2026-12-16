@@ -31,7 +31,12 @@ public:
 
     // imagens da interface: 0 = fundo do lobby (lobby_bg.jpg), 1 = atlas de icones (ui_icons.png, 8 x 3 celulas)
     bool loadLobbyAssets();
-    float imageAspect(int tex) const { return tex == 0 ? (bg_.height() ? float(bg_.width()) / float(bg_.height()) : 1.78f) : 1.0f; }
+    float imageAspect(int tex) const { const Texture* t = texOf(tex); return t && t->height() ? float(t->width()) / float(t->height()) : (tex == 0 ? 1.78f : 1.0f); }
+    // telas de carregamento: 2 = fundo da abertura do jogo, 3 = fundo do inicio da partida, 4 = logo (RGBA), 5 = mapa (so em image())
+    bool loadLoadingAssets();            // abertura: fundo + logo
+    bool loadMatchLoadingImage();        // fundo do carregamento da partida
+    void releaseLoadingImage(int tex);   // libera a memoria de video (2 ou 3)
+    void clear(int width, int height, float r, float g, float b);
     void image(int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color& tint, float radius = 0.0f);
     void icon(int id, float cx, float cy, float size, const Color& tint);
 
@@ -43,7 +48,8 @@ private:
 
     Shader shader_;
     GLint uScreen_ = -1, uCenter_ = -1, uHalf_ = -1, uMode_ = -1, uColor_ = -1, uRing_ = -1, uAA_ = -1, uTex_ = -1, uExt_ = -1, uRad_ = -1, uUV_ = -1;
-    Texture font_, bg_, icons_;
+    const Texture* texOf(int tex) const { return tex == 0 ? &bg_ : tex == 1 ? &icons_ : tex == 2 ? &loadStart_ : tex == 3 ? &loadMatch_ : tex == 4 ? &logo_ : nullptr; }
+    Texture font_, bg_, icons_, loadStart_, loadMatch_, logo_;
     Shader textShader_;
     GLuint textVao_ = 0, textVbo_ = 0;
     std::vector<float> glyphs_;   // texto acumulado (12 floats por letra), desenhado de uma vez em flushText()

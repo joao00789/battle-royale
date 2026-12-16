@@ -76,6 +76,7 @@ void Player::resolveCollisions(const World& w) {
 void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool run, const World& world) {
     float len = std::sqrt(mx * mx + my * my);
     float mag = std::min(len, 1.0f);
+    runBlend_ += ((run ? 1.0f : 0.0f) - runBlend_) * (1.0f - std::exp(-7.0f * dt));   // transicao andar <-> correr
     Vec3 dir(0, 0, 0);
     if (len > 0.001f) {
         Vec3 fwd(-std::sin(camYaw), 0, -std::cos(camYaw)), right(std::cos(camYaw), 0, -std::sin(camYaw));
@@ -86,7 +87,7 @@ void Player::update(float dt, float mx, float my, float camYaw, bool jump, bool 
     if (moving) {
         float target = std::atan2(dir.x, dir.z);
         yaw += wrapAngle(target - yaw) * (1.0f - std::exp(-14.0f * dt));
-        float speed = (swimming_ ? (run ? 4.2f : 2.8f) * mag : (run ? 8.2f : 4.8f) * mag) * speedScale;
+        float speed = (swimming_ ? (run ? 4.2f : 2.8f) * mag : (4.8f + 3.4f * runBlend_) * mag) * speedScale;
         if (!swimming_) {  // vadeando: agua acima do joelho desacelera
             float lv = 0.0f, g0 = world.groundHeight(pos.x, pos.z, pos.y);
             if (world.waterDistance(pos.x, pos.z, g0, &lv) < 0.0f && lv - g0 > 0.45f) speed *= 0.75f;

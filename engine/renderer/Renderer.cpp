@@ -85,18 +85,24 @@ void Renderer::applyCommon(const Uniforms& u, const Mat4& viewProj, const Camera
 }
 
 bool Renderer::init(const World& world, Quality quality) {
-    world_ = &world;
-    quality_ = quality;
-    qs_ = qualityPreset(quality);
-    if (!prop_.build(shaders::kPropVS, shaders::kPropFS)) return false;
-    if (!terrainShader_.build(shaders::kTerrainVS, shaders::kTerrainFS)) return false;
-    pu_ = locate(prop_);
-    tu_ = locate(terrainShader_);
-    if (!sky_.init(quality)) return false;
-    if (!terrain_.init(world)) return false;
-    if (!vegetation_.init(world, quality)) return false;
-    if (!water_.init(world, sky_.texture(), quality)) return false;
-    if (!leaves_.init(world, qs_.leafParticles)) return false;
+    for (int s = 0; s < kInitStages; ++s) if (!initStage(world, quality, s)) return false;
+    return true;
+}
+
+bool Renderer::initStage(const World& world, Quality quality, int stage) {
+    if (stage == 0) {
+        world_ = &world;
+        quality_ = quality;
+        qs_ = qualityPreset(quality);
+        if (!prop_.build(shaders::kPropVS, shaders::kPropFS)) return false;
+        if (!terrainShader_.build(shaders::kTerrainVS, shaders::kTerrainFS)) return false;
+        pu_ = locate(prop_);
+        tu_ = locate(terrainShader_);
+        return sky_.init(quality);
+    }
+    if (stage == 1) return terrain_.init(world);
+    if (stage == 2) return vegetation_.init(world, quality);
+    if (stage == 3) return water_.init(world, sky_.texture(), quality) && leaves_.init(world, qs_.leafParticles);
     if (!character_.init()) return false;
     lootMesh_.upload(makeCrate());
     beamMesh_.upload(makeBeam());
