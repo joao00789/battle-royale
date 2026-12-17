@@ -1,4 +1,4 @@
-# Battle Royale 3D — Motor próprio
+# RUFIRE — Battle Royale 3D (motor próprio)
 
 Jogo Battle Royale 3D para Android em C++17 + OpenGL ES 3.0 (GLSL ES 3.00), **sem game engine**.
 Direção de arte: natureza estilo anime (inspiração Ghibli): cel shading em 3 faixas, cores vivas, água "desenhada".

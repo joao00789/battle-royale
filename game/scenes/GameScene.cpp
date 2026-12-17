@@ -55,12 +55,39 @@ void GameScene::bootStep() {
 
 void GameScene::beginMatchLoading() {
     if (loadMode_ != kLoadNone) return;
+    online_ = Profile::isOnline(profile_.mode);
+    if (online_) srv_ = loadServerAddress();
     ui_.loadMatchLoadingImage();
     loadMode_ = kLoadMatch; loadStage_ = 0; loadTime_ = 0.0f; loadTarget_ = 0.2f; loadShown_ = 0.0f; loadDrawn_ = false;
     tipIdx_ += 1; tipTimer_ = 0.0f;
 }
 
+void GameScene::abortMatchLoading(const std::string& msg) {
+    net_.disconnect();
+    online_ = false;
+    loadMode_ = kLoadNone; fadeAlpha_ = 0.0f;
+    ui_.releaseLoadingImage(3);
+    controls_.setLobbyMode(true);
+    lobby_.showNotice(msg);
+}
+
 void GameScene::matchStep() {
+    if (online_) {
+        switch (loadStage_) {
+            case 0:   // abre o soquete e comeca o aperto de mao com o servidor
+                if (!net_.connect(srv_.host, srv_.port, profile_.name)) { abortMatchLoading("Endereço do servidor inválido"); return; }
+                loadTarget_ = 0.35f; break;
+            case 1:   // espera o WELCOME (updateLoading cuida de timeout/sala cheia)
+                if (net_.state() != NetClient::State::Connected) return;
+                loadTarget_ = 0.7f; break;
+            case 2: startMatch(); loadTarget_ = 1.0f; break;
+            default:
+                if (loadTime_ >= 2.3f && loadShown_ > 0.985f) { loadMode_ = kLoadNone; fadeAlpha_ = 1.0f; fadeTex_ = 3; }
+                return;
+        }
+        ++loadStage_;
+        return;
+    }
     switch (loadStage_) {
         case 0: startMatch(); loadTarget_ = 0.68f; break;           // monta a partida (bots, armas escolhidas no lobby, aviao)
         case 1: loadTarget_ = 1.0f; break;
@@ -79,6 +106,20 @@ void GameScene::updateLoading(float dt) {
     float x, y;
     while (controls_.takeTap(x, y)) {}   // toques ignorados durante o carregamento
     controls_.takeLobbyDrag();
+    if (online_ && loadMode_ == kLoadMatch) {
+        net_.update(dt);
+        if (net_.state() == NetClient::State::Failed) {
+            char hp[200]; std::snprintf(hp, sizeof hp, "Servidor não respondeu (%s:%d)", srv_.host.c_str(), srv_.port);
+            switch (net_.failReason()) {
+                case NetClient::kFull: abortMatchLoading("Sala cheia. Tente de novo em instantes."); break;
+                case NetClient::kVersion: abortMatchLoading("Versão do servidor diferente. Atualize o jogo."); break;
+                case NetClient::kResolve: abortMatchLoading("Endereço do servidor inválido"); break;
+                case NetClient::kSocket: abortMatchLoading("Não foi possível abrir a conexão de rede"); break;
+                default: abortMatchLoading(hp); break;
+            }
+            return;
+        }
+    }
     if (!loadDrawn_ || loadShown_ < loadTarget_ - 0.12f) return;   // so roda a proxima etapa depois de desenhar o progresso atual
     loadDrawn_ = false;
     if (loadMode_ == kLoadBoot) bootStep(); else matchStep();
@@ -87,6 +128,7 @@ void GameScene::updateLoading(float dt) {
 void GameScene::drawLoadingFrame(int tex, float alpha) {
     const char* label;
     if (loadFailed_) label = "Erro ao carregar. Reinicie o jogo.";
+    else if (loadMode_ == kLoadMatch && online_) label = loadStage_ < 2 ? "Conectando ao servidor..." : (loadShown_ < 0.85f ? "Entrando na sala..." : "Preparando a partida...");
     else if (loadMode_ == kLoadMatch) label = loadShown_ < 0.35f ? "Carregando o mapa..." : (loadShown_ < 0.8f ? "Preparando os jogadores..." : "Embarcando no avião...");
     else label = loadShown_ < 0.30f ? "Gerando a ilha..." : (loadShown_ < 0.97f ? "Carregando recursos..." : "Tudo pronto!");
     LoadingScreen::draw(ui_, width_, height_, tex, loadMode_ == kLoadNone ? 1.0f : loadShown_, label, tipIdx_, alpha, time_);
@@ -149,9 +191,15 @@ bool GameScene::project(const Mat4& m, const Vec3& p, float& x, float& y) const 
 
 void GameScene::startMatch() {
     profile_.save();
-    match_.initWithLoadout(world_, profile_.loadout[0], profile_.loadout[1], Profile::modeBots(profile_.mode));
-    player_.reset(world_.spawn());
-    camera_.setYaw(world_.spawnYaw());
+    if (online_) {
+        match_.beginOnline(world_, profile_.loadout[0], profile_.loadout[1], player_, net_.seed() * 31u + uint32_t(net_.myId()) * 7919u + uint32_t(time_ * 1000.0f));
+        camera_.setYaw(std::atan2(player_.pos.x, player_.pos.z));   // olha para o centro da ilha (a camera fica atras: back = (sin yaw, cos yaw))
+        netWasDead_ = false; netPrevHealth_ = 100.0f; netPrevKills_ = 0;
+    } else {
+        match_.initWithLoadout(world_, profile_.loadout[0], profile_.loadout[1], Profile::modeBots(profile_.mode));
+        player_.reset(world_.spawn());
+        camera_.setYaw(world_.spawnYaw());
+    }
     peeking_ = returning_ = false;
     lastKills_ = lastHeads_ = 0; wasDead_ = false;
     inLobby_ = false; mapOpen_ = false;
@@ -161,6 +209,7 @@ void GameScene::startMatch() {
 }
 
 void GameScene::leaveMatch() {
+    if (online_) { net_.disconnect(); online_ = false; match_.online = false; match_.bots.clear(); }
     profile_.onMatchEnd();
     profile_.save();
     inLobby_ = true; mapOpen_ = false;
@@ -168,6 +217,88 @@ void GameScene::leaveMatch() {
     lobby_.openPanel(Lobby::kPanelNone);
     controls_.setLobbyMode(true);
     renderer_.character().anim().snap();
+}
+
+static std::string shotName(const std::string& n, int id) { return n.empty() ? std::string("Jogador ") + std::to_string(id) : n; }
+
+void GameScene::netPump(float dt) {
+    net_.update(dt);
+    if (net_.state() != NetClient::State::Connected) {
+        lobby_.showNotice("Conexão com o servidor perdida");
+        leaveMatch();
+        return;
+    }
+    // jogadores remotos -> bots "remote" da partida
+    std::vector<int> present;
+    for (NetPlayer* p : net_.players()) {
+        Bot* b = match_.remoteBot(p->id, true);
+        present.push_back(p->id);
+        b->name = shotName(p->name, p->id);
+        b->body.pos = p->pos; b->body.yaw = p->yaw;
+        b->alive = p->alive; b->health = p->alive ? float(p->health) : 0.0f;
+        b->crouch = (p->flags & 3) != 0;
+        if (p->weapon >= 0 && p->weapon < kWeaponCount) b->weapon = p->weapon;
+        AnimInput ai;
+        ai.speed = p->speed * 0.55f; ai.vy = p->vy;
+        ai.grounded = (p->flags & 16) != 0; ai.crouching = (p->flags & 1) != 0; ai.prone = (p->flags & 2) != 0;
+        ai.swimming = (p->flags & 4) != 0; ai.aiming = (p->flags & 8) != 0;
+        b->netAi = ai;
+    }
+    for (Bot& b : match_.bots) {
+        if (!b.remote || b.gone) continue;
+        if (std::find(present.begin(), present.end(), b.netId) == present.end()) { b.gone = true; b.alive = false; b.deadT = 99.0f; }
+    }
+    NetEvent e;
+    while (net_.pollEvent(e)) {
+        switch (e.type) {
+            case NetEvent::Damage: {
+                NetPlayer* a = net_.player(e.a);
+                if (a) { match_.hurtHeading = std::atan2(a->pos.x - player_.pos.x, -(a->pos.z - player_.pos.z)); match_.hurtT = 1.2f; }
+                match_.applyServerDamage(float(e.b), net_.nameOf(e.a));
+                break;
+            }
+            case NetEvent::Kill: {
+                const int me = net_.myId();
+                const std::string kn = net_.nameOf(e.a), vn = net_.nameOf(e.b);
+                if (e.a == me) {
+                    ++match_.kills; if (e.head) ++match_.headshots;
+                    match_.hitKill = true;
+                    match_.say("Você eliminou " + vn + (e.head ? " (tiro na cabeça)" : ""));
+                } else if (e.b == me) {
+                    match_.applyServerDamage(0.0f, kn);   // garante a morte local mesmo se o aviso de dano se perdeu
+                } else match_.say(kn + " eliminou " + vn);
+                break;
+            }
+            case NetEvent::ShotFx: {
+                match_.tracers.push_back({e.p0, e.p1, 0.09f});
+                if (Bot* b = match_.remoteBot(e.a, false)) b->anim.fire();
+                break;
+            }
+            case NetEvent::Joined: match_.say(net_.nameOf(e.a) + " entrou na partida"); break;
+            case NetEvent::Left: match_.say(net_.nameOf(e.a) + " saiu da partida"); break;
+        }
+    }
+}
+
+void GameScene::netSend(float dt, bool ran, const Vec3& muzzle) {
+    (void)dt;
+    const bool dead = match_.phase == Phase::Dead;
+    if (ran) {
+        if (netWasDead_ && !dead) { net_.sendRespawn(); netPrevHealth_ = match_.health; }
+        netWasDead_ = dead;
+        if (!dead && match_.health > netPrevHealth_ + 0.5f) net_.sendHeal(int(match_.health));
+        netPrevHealth_ = match_.health;
+        if (match_.firedNow && !match_.tracers.empty()) net_.sendShot(match_.currentWeapon(), muzzle, match_.tracers.back().b);
+        for (const Match::NetHit& h : match_.netHits) net_.sendHit(h.netId, h.dmg, h.head, h.weapon);
+        match_.netHits.clear();
+    }
+    AnimInput ai = match_.animInput(player_);
+    NetSelf s;
+    s.pos = player_.pos; s.yaw = match_.playerYaw(player_);
+    s.speed = ai.speed / 0.55f; s.vy = ai.vy;
+    s.crouch = ai.crouching; s.prone = ai.prone; s.swim = ai.swimming; s.aiming = ai.aiming; s.grounded = ai.grounded;
+    s.sprint = match_.sprinting; s.weapon = match_.currentWeapon();
+    net_.sendState(s);
 }
 
 void GameScene::updateLobby(float dt) {
@@ -225,13 +356,17 @@ void GameScene::update(float dt) {
         adaptTimer_ = 0.0f; adaptCooldown_ = 12.0f; fps_ = 45.0f;
     }
     if (controls_.takeLeaveRequest()) { leaveMatch(); return; }
+    if (online_) {
+        netPump(dt);
+        if (inLobby_) return;   // conexao caiu: netPump ja voltou ao lobby
+    }
     if (!mapOpen_) {
         controls_.setMapButton(!controls_.settingsOpen());
         if (controls_.takeMapOpen() && !controls_.settingsOpen()) { mapOpen_ = true; controls_.setMapButton(false); controls_.setLobbyMode(true); }
     }
     if (mapOpen_) handleMapTaps();
     TouchState in = controls_.consume();
-    if (controls_.settingsOpen()) { Hud::updateVisibility(controls_, match_); return; }   // ajustes abertos: jogo pausado
+    if (controls_.settingsOpen()) { if (online_) netSend(dt, false, Vec3(0, 0, 0)); Hud::updateVisibility(controls_, match_); return; }   // ajustes abertos: jogo pausado (online: a rede continua)
     const GameSettings& gs = controls_.settings();
     const bool playing = match_.phase == Phase::Playing || match_.phase == Phase::Dead;
     const int scope = match_.activeScope();
@@ -280,6 +415,7 @@ void GameScene::update(float dt) {
                       cm.m[2] * mm.x + cm.m[6] * mm.y + cm.m[10] * mm.z + cm.m[14]);
     }
     match_.update(dt, in, peeking_ ? peekYaw_ : camera_.yaw(), cp.pos, cp.forward, muzzle, player_, world_);
+    if (online_) netSend(dt, true, muzzle);
     if (match_.assistActive) {   // puxaozinho da mira assistida (fraco se o jogador esta arrastando rapido a camera)
         float f = lookRate_ > 1800.0f ? 0.6f : 1.0f;
         camera_.addLook(match_.assistYaw * f, match_.assistPitch * f);
@@ -342,7 +478,7 @@ void GameScene::renderScene() {
     ex.showPlayer = match_.phase != Phase::Plane && !(match_.phase == Phase::Playing && camDist_ < 0.5f);   // luneta: sem o corpo na frente da camera
     {
         static const Vec3 tints[6] = {{1.0f, 0.62f, 0.55f}, {0.62f, 0.85f, 1.0f}, {0.75f, 1.0f, 0.62f}, {1.0f, 0.9f, 0.5f}, {0.88f, 0.68f, 1.0f}, {0.7f, 0.7f, 0.74f}};
-        for (const Bot& b : match_.bots) if (b.alive || b.deadT < 5.0f) ex.bots.push_back({b.body.pos, b.body.yaw, &b.anim, tints[b.id % 6]});
+        for (const Bot& b : match_.bots) if (!b.gone && (b.alive || b.deadT < 5.0f)) ex.bots.push_back({b.body.pos, b.body.yaw, &b.anim, tints[b.id % 6]});
     }
     if (match_.phase == Phase::Plane) { ex.plane = true; ex.planePos = match_.planePos; ex.planeYaw = match_.planeYaw; ex.propAngle = match_.propAngle; }
     else if (match_.phase == Phase::Freefall || match_.phase == Phase::Parachute) {
@@ -384,6 +520,7 @@ void GameScene::renderScene() {
     float heading = std::atan2(cp.forward.x, -cp.forward.z);
     float alt = match_.phase == Phase::Plane ? match_.planePos.y : match_.altitudeAboveGround(world_);
     HudExtras hx;
+    if (online_) hx.pingMs = net_.pingMs();
     hx.scope = match_.activeScope();
     hx.scopeBlend = clampf(1.0f - (camDist_ - 0.05f) / 0.7f, 0.0f, 1.0f);
     {
@@ -392,10 +529,10 @@ void GameScene::renderScene() {
         float sx, sy;
         if (playing) {
             for (const Bot& b : match_.bots) {
-                if (!b.alive) continue;
+                if (!b.alive || b.gone) continue;
                 float dx = b.body.pos.x - cp.pos.x, dz = b.body.pos.z - cp.pos.z, d = std::hypot(dx, dz);
                 if (d > 90.0f) continue;
-                if (project(vp, b.body.pos + Vec3(0, b.headY() + 0.42f, 0), sx, sy)) hx.labels.push_back({sx, sy, b.health / 100.0f, b.id, clampf(26.0f / std::max(d, 6.0f), 0.55f, 1.0f)});
+                if (project(vp, b.body.pos + Vec3(0, b.headY() + 0.42f, 0), sx, sy)) hx.labels.push_back({sx, sy, b.health / 100.0f, b.id, clampf(26.0f / std::max(d, 6.0f), 0.55f, 1.0f), b.remote ? b.name : std::string()});
             }
             for (const DamagePop& p : match_.pops) {
                 float age = 1.0f - p.life / 0.95f;

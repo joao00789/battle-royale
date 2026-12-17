@@ -151,7 +151,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     bool armed = m.currentWeapon() != kNoWeapon;
     tc.setVisible(kBtnFire, play && armed);
     tc.setVisible(kBtnFire2, play && armed);
-    tc.setVisible(kBtnJump, (m.phase != Phase::Dead || m.deadTime() > 1.2f) && m.phase != Phase::Parachute);
+    tc.setVisible(kBtnJump, (m.phase != Phase::Dead || m.deadTime() > m.respawnDelay) && m.phase != Phase::Parachute);
     tc.setVisible(kBtnCrouch, play);
     tc.setVisible(kBtnProne, play);
     tc.setVisible(kBtnReload, play && armed);
@@ -165,7 +165,7 @@ void Hud::updateVisibility(TouchControls& tc, const Match& m) {
     tc.setVisible(kBtnScopeSel, play && armed);
     tc.setVisible(kBtnSprint, play);
     tc.setVisible(kBtnSettings, true);
-    tc.setVisible(kBtnLobby, m.phase == Phase::Dead && m.deadTime() > 1.2f);
+    tc.setVisible(kBtnLobby, m.phase == Phase::Dead && m.deadTime() > m.respawnDelay);
 }
 
 void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Player& pl, const Vec3& pp, float camHeading, float fps, float altitude, const HudExtras* hx) {
@@ -207,6 +207,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     {
         char b[32]; std::snprintf(b, sizeof b, "%d FPS", int(fps + 0.5f));
         ui.text(W - 50 * d, 10 * d, 12 * d, b, Color{1, 1, 1, 0.8f}, 2);
+        if (hx && hx->pingMs >= 0) { char pb[24]; std::snprintf(pb, sizeof pb, "%d ms", hx->pingMs); ui.text(W - 50 * d, 24 * d, 12 * d, pb, hx->pingMs < 80 ? Color{0.5f, 1, 0.5f, 0.9f} : (hx->pingMs < 160 ? Color{1, 0.85f, 0.3f, 0.9f} : Color{1, 0.4f, 0.35f, 0.9f}), 2); }
         float y = 56 * d;
         for (const FeedLine& f : m.feed) {
             float a = std::fmin(1.0f, f.life * 1.5f);
@@ -276,7 +277,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
         for (const HudBotLabel& l : hx->labels) {
             if (outside(l.x, l.y)) continue;
             float s = l.scale, w = 46 * d * s, hgt = 5 * d * s;
-            ui.text(l.x, l.y - 17 * d * s, 11 * d * s, "Bot " + num(l.id + 1), Color{1, 1, 1, 0.92f}, 1);
+            ui.text(l.x, l.y - 17 * d * s, 11 * d * s, l.name.empty() ? "Bot " + num(l.id + 1) : l.name, Color{1, 1, 1, 0.92f}, 1);
             ui.rrect(l.x - w * 0.5f, l.y - 4 * d * s, w, hgt, hgt * 0.5f, Color{0, 0, 0, 0.55f});
             if (l.health01 > 0.01f) ui.rrect(l.x - w * 0.5f, l.y - 4 * d * s, w * l.health01, hgt, hgt * 0.5f, Color{0.95f, 0.25f + 0.5f * l.health01, 0.2f, 1});
         }
@@ -437,7 +438,7 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
     if (m.phase == Phase::Dead) {
         ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.45f});
         ui.text(W * 0.5f, H * 0.38f, 34 * d, "VOCÊ FOI ELIMINADO", Color{1, 0.35f, 0.3f, 1}, 1);
-        if (m.deadTime() > 1.2f) ui.text(W * 0.5f, H * 0.38f + 44 * d, 15 * d, "RENASCER volta à partida · LOBBY sai para o menu", Color{1, 1, 1, 0.9f}, 1);
+        if (m.deadTime() > m.respawnDelay) ui.text(W * 0.5f, H * 0.38f + 44 * d, 15 * d, "RENASCER volta à partida · LOBBY sai para o menu", Color{1, 1, 1, 0.9f}, 1);
     }
 
     // ---- modo de edicao

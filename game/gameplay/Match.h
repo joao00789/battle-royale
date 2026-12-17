@@ -39,6 +39,11 @@ struct Bot {
     float health = 100.0f, deadT = 0, respawnT = 0, seeT = 0, losT = 0, alertT = 0, fireCd = 0, pauseT = 0, reloadT = -1.0f;
     float strafeDir = 1.0f, strafeT = 0, crouchT = 0, goalT = 0, stuckT = 0, speed = 0, hurtT = 0, aimHold = 0, jumpT = 0;
     Vec3 goal, lastSeen, stuckRef, muzzleWorld;
+    // jogador remoto (online): sem IA; posicao/estado vem da rede
+    bool remote = false, gone = false;
+    int netId = 0;
+    std::string name;
+    AnimInput netAi;
     float headY() const { return crouch ? kBotHeadYCrouch : kBotHeadY; }
 };
 
@@ -100,6 +105,14 @@ public:
     float assistYaw = 0.0f, assistPitch = 0.0f;   // puxao da mira neste quadro (rad): somar ao yaw/pitch da camera
     bool assistActive = false;
     void spawnBots(const Vec3& around, const World& world, int count = 6);
+    // ---- online: os outros jogadores sao Bot com remote=true (acertos viram NetHit; a vida real vem do servidor)
+    struct NetHit { int netId, dmg, weapon; bool head; };
+    bool online = false;
+    float respawnDelay = 1.2f;             // espera para renascer (online: 3,4 s)
+    std::vector<NetHit> netHits;           // acertos a relatar ao servidor
+    void beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed);
+    Bot* remoteBot(int netId, bool create);
+    void applyServerDamage(float newHealth, const std::string& attackerName);
     int botsAlive() const;
     int activeScope() const;           // kScopeNone se nao estiver mirando
     bool sniper() const { return currentWeapon() == kAwm; }

@@ -65,6 +65,7 @@ void Lobby::anchor(float& feetX, float& feetY, float& pxPerMeter) const {
 
 void Lobby::update(float dt) {
     time_ += dt;
+    noticeT_ = std::max(0.0f, noticeT_ - dt);
     if (snow_.empty()) {
         uint32_t r = 12345u;
         auto rnd = [&]() { r = r * 1664525u + 1013904223u; return float(r >> 8) / 16777216.0f; };
@@ -330,6 +331,14 @@ void Lobby::draw(UiRenderer& ui, const Profile& prof, float time) {
             ui.icon(ic[i], r.x + 40 * u_, r.y + 35 * u_, 46 * u_, ic[i] == kIcStar || ic[i] == kIcTrophy ? kWhite : kGold);
             ui.text(r.x + 78 * u_, r.y + 35 * u_ - 15 * u_, 31 * u_, nm[i], kWhite, 0);
         }
+    }
+    // ---- aviso (ex.: falha ao conectar no servidor)
+    if (noticeT_ > 0.0f) {
+        float a = std::min(1.0f, noticeT_ * 2.0f), tw = ui.textWidth(notice_, 26 * u_) + 60 * u_;
+        R r{W_ * 0.5f - tw * 0.5f, H_ * 0.12f, tw, 56 * u_};
+        ui.rrect(r.x, r.y, r.w, r.h, 14 * u_, Color{0.45f, 0.06f, 0.08f, 0.94f * a});
+        ui.rrect(r.x, r.y, r.w, r.h, 14 * u_, Color{1, 0.6f, 0.55f, 0.8f * a}, 2 * u_);
+        ui.text(W_ * 0.5f, r.y + 14 * u_, 26 * u_, notice_, Color{1, 1, 1, a}, 1);
     }
     // ---- chat
     {

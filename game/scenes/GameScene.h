@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 #include <vector>
 #include "camera/Camera.h"
 #include "camera/OrbitCamera.h"
@@ -7,6 +8,8 @@
 #include "gameplay/Match.h"
 #include "lobby/Lobby.h"
 #include "lobby/Profile.h"
+#include "net/NetClient.h"
+#include "net/NetConfig.h"
 #include "player/Player.h"
 #include "renderer/Renderer.h"
 #include "renderer/UiRenderer.h"
@@ -47,6 +50,9 @@ private:
     void drawLoadingFrame(int tex, float alpha);
     void handleMapTaps();
     void leaveMatch();
+    void abortMatchLoading(const std::string& msg);
+    void netPump(float dt);                       // recebe da rede: jogadores remotos + eventos
+    void netSend(float dt, bool ran, const Vec3& muzzle);   // envia estado, tiros, acertos
     bool project(const Mat4& viewProj, const Vec3& p, float& x, float& y) const;
 
     World world_;
@@ -58,6 +64,11 @@ private:
     Match match_;
     Lobby lobby_;
     Profile profile_;
+    NetClient net_;
+    ServerAddress srv_;
+    bool online_ = false, netWasDead_ = false;
+    float netPrevHealth_ = 100.0f;
+    int netPrevKills_ = 0;
     enum LoadMode { kLoadNone = 0, kLoadBoot, kLoadMatch };
     int loadMode_ = kLoadBoot, loadStage_ = 0, tipIdx_ = 0, fadeTex_ = 2;
     float loadTime_ = 0.0f, loadTarget_ = 0.0f, loadShown_ = 0.0f, tipTimer_ = 0.0f, fadeAlpha_ = 0.0f;

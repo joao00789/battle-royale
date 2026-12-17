@@ -1,0 +1,1 @@
+{ "name": "rufire-server", "version": "1.0.0", "description": "Servidor UDP do RUFIRE", "main": "server.js", "scripts": { "start": "node server.js --log" }, "engines": { "node": ">=16" }, "license": "UNLICENSED" }

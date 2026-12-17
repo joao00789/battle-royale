@@ -5,9 +5,9 @@
 
 namespace br {
 
-const char* Profile::modeName(int m) { static const char* n[kModes] = {"BR RANQUEADO", "TREINO LIVRE", "COMBATE TOTAL"}; return n[m % kModes]; }
-const char* Profile::modeSub(int m) { static const char* n[kModes] = {"Mapa Aleatório", "3 bots · mais fácil", "10 bots · mais difícil"}; return n[m % kModes]; }
-int Profile::modeBots(int m) { static const int n[kModes] = {6, 3, 10}; return n[m % kModes]; }
+const char* Profile::modeName(int m) { static const char* n[kModes] = {"BR RANQUEADO", "TREINO LIVRE", "COMBATE TOTAL", "ONLINE"}; return n[m % kModes]; }
+const char* Profile::modeSub(int m) { static const char* n[kModes] = {"Mapa Aleatório", "3 bots · mais fácil", "10 bots · mais difícil", "Até 10 jogadores"}; return n[m % kModes]; }
+int Profile::modeBots(int m) { static const int n[kModes] = {6, 3, 10, 0}; return n[m % kModes]; }
 
 bool Profile::save() const {
     FILE* f = std::fopen(assets::writablePath("profile.txt").c_str(), "w");

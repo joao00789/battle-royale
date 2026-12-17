@@ -22,6 +22,7 @@ public:
     // toque simples; devolve a acao pedida (jogar, abrir ajustes). Mexe no perfil (arma, modo) quando preciso.
     int tap(float x, float y, Profile& prof);
     void update(float dt);
+    void showNotice(const std::string& s) { notice_ = s; noticeT_ = 4.5f; }
     void drawBackground(UiRenderer& ui);                                   // fundo (modo "cover") + sombra do personagem
     void draw(UiRenderer& ui, const Profile& prof, float time);            // neve + interface
     // onde o personagem 3D fica na tela: pes (px) e pixels por metro (altura de 1,8 m)
@@ -54,6 +55,7 @@ private:
     int selSlot_ = 0, emote_ = -1, emoteSel_ = 0;
     struct Flake { float x, y, v, r, ph; };
     std::vector<Flake> snow_;
+    std::string notice_; float noticeT_ = 0.0f;
 };
 
 }  // namespace br

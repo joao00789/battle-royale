@@ -9,6 +9,9 @@
 #include "core/Assets.h"
 #include "input/TouchControls.h"
 #include "lobby/Profile.h"
+#include "net/NetClient.h"
+#include <thread>
+#include <chrono>
 #include <chrono>
 #include "world/World.h"
 #include "world/HouseSpec.h"
@@ -488,10 +491,13 @@ int main() {
         // pular, agachar e atirar tambem cancelam
         TouchState jmp; jmp.jump = true; TouchState cr; cr.crouch = true; TouchState fr; fr.fire = true;
         bool cj, cc, cf;
-        step(spr, 1); step(idle, 5); cj = m.sprinting; step(jmp, 1); cj = cj && !m.sprinting;
-        step(idle, 60); step(spr, 1); step(idle, 5); cc = m.sprinting; step(cr, 1); cc = cc && !m.sprinting;
+        step(spr, 1); step(idle, 20); cj = m.sprinting; Vec3 pj0 = pl.pos; float maxY = pl.pos.y; bool airborne = false;
+        step(jmp, 1); for (int i = 0; i < 45; ++i) { step(idle, 1); maxY = std::max(maxY, pl.pos.y); airborne = airborne || !pl.grounded(); }
+        float jumpDist = std::hypot(pl.pos.x - pj0.x, pl.pos.z - pj0.z);
+        cj = cj && m.sprinting && airborne && maxY > pj0.y + 0.4f && jumpDist > 4.5f;   // pulou, foi para frente e continua correndo
+        step(spr, 1); step(idle, 60); step(spr, 1); step(idle, 5); cc = m.sprinting; step(cr, 1); cc = cc && !m.sprinting;
         step(cr, 1); step(idle, 120); step(spr, 1); step(idle, 5); cf = m.sprinting; step(fr, 1); cf = cf && !m.sprinting;
-        std::printf("[19b] corrida cancelada por pulo=%d, agachar=%d, tiro=%d\n", int(cj), int(cc), int(cf));
+        std::printf("[19b] pulo mantem a corrida (foi %.1f m para frente, continua correndo)=%d | corrida cancelada por agachar=%d, tiro=%d\n", jumpDist, int(cj), int(cc), int(cf));
         CHECK(cj && cc && cf, "cancelar corrida");
         // mira assistida: trava no peito e ACOMPANHA o bot que anda de lado
         Player pl2; pl2.reset(sp); Match a; a.init(w, false); a.phase = Phase::Playing; a.spawnBots(sp, w); a.botsFrozen = true; a.botDamageScale = 0.0f; a.botRespawn = false;
@@ -548,6 +554,159 @@ int main() {
         tc.onDown(3, c + (TouchControls::kMinimapRadiusDp + 12.0f) * 1.6f, c); tc.onUp(3); bool fora = !tc.takeMapOpen();
         std::printf("[20] marcacao: inicio vazio=%d, distancia=%.0f m (esperado 500), reseta ao iniciar=%d | minimapa: desligado=%d, toque abre=%d, toque fora nao abre=%d\n", int(sem), dist, int(resetou), int(semBotao), int(abriu), int(fora));
         CHECK(sem && std::fabs(dist - 500.0f) < 0.01f && resetou && semBotao && abriu && fora, "marcacao/minimapa");
+    }
+    {   // [21] balas nao atravessam paredes
+        int tested = 0, blocked = 0, oldBlocked = 0, thin = 0, shotTested = 0, shotBlocked = 0;
+        for (size_t bi = 0; bi < w.boxes().size() && tested < 400; bi += 3) {
+            const BoxCollider& b = w.boxes()[bi];
+            if (std::min(b.hx, b.hz) > 0.45f || b.y1 - b.y0 < 1.5f) continue;
+            ++thin;
+            bool alongX = b.hx < b.hz;   // parede fina: atravessa pela menor dimensao
+            float c = std::cos(b.yaw), s = std::sin(b.yaw);
+            for (int k = 0; k < 6; ++k) {
+                float off = (k - 2.5f) * 0.2f * (alongX ? b.hz : b.hx) * 0.5f;    // pontos diferentes ao longo da parede
+                float ang = (k % 3 - 1) * 0.35f;                                  // inclinacao ate ~20 graus
+                float ldx = alongX ? std::cos(ang) : std::sin(ang), ldz = alongX ? std::sin(ang) : std::cos(ang);
+                float tx = alongX ? 0.0f : off, tz = alongX ? off : 0.0f;          // ponto-alvo dentro da parede
+                float back = 4.0f + 0.11f * float(tested % 7) + 0.03f; float lx0 = tx - ldx * back, lz0 = tz - ldz * back;
+                auto toW = [&](float lx, float lz, float& wx, float& wz) { wx = b.x + c * lx + s * lz; wz = b.z - s * lx + c * lz; };
+                float ox, oz, dx2, dz2; toW(lx0, lz0, ox, oz); toW(lx0 + ldx, lz0 + ldz, dx2, dz2); dx2 -= ox; dz2 -= oz;
+                float ymid = (b.y0 + b.y1) * 0.5f;
+                Vec3 o(ox, ymid, oz), d = normalize(Vec3(dx2, 0.0f, dz2)), hit;
+                ++tested;
+                if (raycastWorld(w, o, d, 10.0f, hit)) ++blocked;
+                {   // metodo antigo (amostragem a cada 0,4 m) so para comparar
+                    bool oldHit = false;
+                    for (float t = 0.4f; t <= 10.0f && !oldHit; t += 0.4f) {
+                        Vec3 q = o + d * t; float ddx = q.x - b.x, ddz = q.z - b.z;
+                        float lx = c * ddx - s * ddz, lz = s * ddx + c * ddz;
+                        if (std::fabs(lx) < b.hx && std::fabs(lz) < b.hz) oldHit = true;
+                    }
+                    if (oldHit) ++oldBlocked;
+                }
+            }
+        }
+        std::printf("[21] paredes finas testadas=%d (%d raios): barraram %d (%.1f%%) | metodo antigo barraria so %d (%.1f%%)\n", thin, tested, blocked, tested ? 100.0f * blocked / tested : 0.0f, oldBlocked, tested ? 100.0f * oldBlocked / tested : 0.0f);
+        CHECK(tested > 50 && blocked >= tested * 995 / 1000, "bala atravessou parede");
+        // fim a fim: jogador de um lado da parede, bot do outro -> dano zero
+        Player pl; Vec3 sp = w.demoCenter(); pl.reset(sp);
+        for (size_t bi = 0; bi < w.boxes().size() && shotTested < 12; bi += 7) {
+            const BoxCollider& b = w.boxes()[bi];
+            if (std::min(b.hx, b.hz) > 0.45f || b.y1 - b.y0 < 1.8f) continue;
+            bool alongX = b.hx < b.hz; float c = std::cos(b.yaw), s = std::sin(b.yaw);
+            auto toW = [&](float lx, float lz, Vec3& r) { r = Vec3(b.x + c * lx + s * lz, 0, b.z - s * lx + c * lz); };
+            Vec3 pa, pb; toW(alongX ? -3.0f : 0.0f, alongX ? 0.0f : -3.0f, pa); toW(alongX ? 3.0f : 0.0f, alongX ? 0.0f : 3.0f, pb);
+            pa.y = w.groundHeight(pa.x, pa.z); pb.y = w.groundHeight(pb.x, pb.z);
+            if (std::fabs(pa.y - pb.y) > 0.5f || std::fabs(pa.y + 1.0f - (b.y0 + b.y1) * 0.5f) > 3.0f) continue;
+            Match m; m.init(w, true); m.phase = Phase::Playing; m.spawnBots(sp, w); m.botsFrozen = true; m.botDamageScale = 0.0f; m.botRespawn = false;
+            for (size_t i = 1; i < m.bots.size(); ++i) { m.bots[i].alive = false; m.bots[i].respawnT = 1e9f; }
+            m.bots[0].body.reset(pb); m.bots[0].alive = true; m.bots[0].health = 100.0f;
+            pl.reset(pa); m.weapon[0] = kRifle; m.mag[0] = 30; m.current = 0;
+            Vec3 eye = pa + Vec3(0, 1.6f, 0), tgt = pb + Vec3(0, 1.25f, 0);
+            Vec3 dir = normalize(tgt - eye);
+            TouchState f; f.fire = true;
+            for (int i = 0; i < 90 && !m.firedNow; ++i) m.update(1 / 600.f, f, 0, eye, dir, eye, pl, w);
+            ++shotTested; if (m.bots[0].health >= 99.9f) ++shotBlocked;
+        }
+        std::printf("[21b] tiro do jogador contra bot atras de parede: %d casos, %d sem dano\n", shotTested, shotBlocked);
+        CHECK(shotTested >= 3 && shotBlocked == shotTested, "tiro atravessou parede ate o bot");
+    }
+    {   // [22] rede: servidor Node real em 127.0.0.1 + 4 clientes
+        const int port = 17777;
+        std::system("pkill -f 'server.js --port 17777' 2>/dev/null; sleep 0.2");
+        std::string cmd = "cd " + std::string(getenv("BR_SERVER_DIR") ? getenv("BR_SERVER_DIR") : "../../server") + " && (node server.js --port 17777 --max 3 > /tmp/rufire_srv.log 2>&1 & echo $! > /tmp/rufire_srv.pid)";
+        std::system(cmd.c_str());
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        NetClient a, b, c, d;
+        auto pump = [&](float sec) { for (float t = 0; t < sec; t += 1.0f / 60.0f) { a.update(1 / 60.f); b.update(1 / 60.f); c.update(1 / 60.f); d.update(1 / 60.f); std::this_thread::sleep_for(std::chrono::milliseconds(16)); } };
+        auto drain = [&](NetClient& n, std::vector<NetEvent>& out) { NetEvent e; while (n.pollEvent(e)) out.push_back(e); };
+        a.connect("127.0.0.1", port, "Alice"); b.connect("127.0.0.1", port, "Beto");
+        pump(1.0f);
+        bool conn = a.state() == NetClient::State::Connected && b.state() == NetClient::State::Connected && a.myId() != b.myId() && a.seed() == 20261212u;
+        c.connect("127.0.0.1", port, "Cida"); pump(0.8f);
+        d.connect("127.0.0.1", port, "Dudu"); pump(1.0f);
+        bool full = c.state() == NetClient::State::Connected && d.state() == NetClient::State::Failed && d.failReason() == NetClient::kFull;
+        std::printf("[22] rede: conectou a+b=%d (ids %d,%d, seed %u) | sala de 3: c entrou=%d, d barrado por sala cheia=%d\n", int(conn), a.myId(), b.myId(), a.seed(), int(c.state() == NetClient::State::Connected), int(d.state() == NetClient::State::Failed && d.failReason() == NetClient::kFull));
+        CHECK(conn && full, "conexao/sala cheia");
+        NetSelf sa, sb; sa.pos = Vec3(10, 2, 5); sa.yaw = 1.0f; sa.speed = 4.5f; sa.weapon = 1; sb.pos = Vec3(30, 2, 5); sb.yaw = 2.0f; sb.crouch = true; sb.weapon = 3;
+        for (int i = 0; i < 30; ++i) { a.sendState(sa); b.sendState(sb); pump(0.07f); }
+        NetPlayer* pa = b.player(a.myId()); NetPlayer* pb = a.player(b.myId());
+        bool sync = pa && pb && std::fabs(pa->pos.x - 10) < 0.2f && std::fabs(pb->pos.x - 30) < 0.2f && pa->name == "Alice" && pb->name == "Beto" && (pb->flags & 1) && pa->weapon == 1 && std::fabs(pa->speed - 4.5f) < 0.2f;
+        std::printf("[22b] estados: b ve a em x=%.1f (%s, arma %d, v %.1f) | a ve b em x=%.1f (%s, agachado=%d) | ping a=%d ms\n", pa ? pa->pos.x : -1, pa ? pa->name.c_str() : "?", pa ? pa->weapon : -9, pa ? pa->speed : 0, pb ? pb->pos.x : -1, pb ? pb->name.c_str() : "?", pb ? (pb->flags & 1) : -1, a.pingMs());
+        CHECK(sync && a.pingMs() >= 0, "sincronia de estados");
+        // dano: valido, acima do maximo e rapido demais
+        std::vector<NetEvent> ea, eb, ec; drain(a, ea); drain(b, eb); drain(c, ec); ea.clear(); eb.clear(); ec.clear();
+        a.sendHit(b.myId(), 28, false, 1); pump(0.3f);
+        a.sendHit(b.myId(), 200, false, 1); pump(0.3f);      // dano impossivel: ignorado
+        a.sendHit(b.myId(), 28, false, 1); a.sendHit(b.myId(), 28, false, 1); pump(0.3f);   // dois no mesmo instante: o segundo e rapido demais
+        drain(b, eb);
+        int nd = 0, lastHp = -1; for (auto& e : eb) if (e.type == NetEvent::Damage) { ++nd; lastHp = e.b; }
+        std::printf("[22c] dano: b recebeu %d evento(s) de dano (esperado 2: o valido e o 1o da rajada; o de 200 e o 2o da rajada sao ignorados), vida final %d (esperado 44)\n", nd, lastHp);
+        CHECK(nd == 2 && lastHp == 44, "validacao de dano");
+        // abate: mais dois acertos de 28 (44 -> 16 -> 0), respawn cedo demais e depois do tempo
+        a.sendHit(b.myId(), 28, false, 1); pump(0.25f); a.sendHit(b.myId(), 28, false, 1); pump(0.5f);
+        drain(a, ea); drain(b, eb); drain(c, ec);
+        auto kills = [](std::vector<NetEvent>& v) { int n = 0; for (auto& e : v) if (e.type == NetEvent::Kill) ++n; return n; };
+        NetPlayer* pb2 = a.player(b.myId());
+        bool deadSeen = pb2 && !pb2->alive;
+        b.sendRespawn(); pump(0.6f);
+        pb2 = a.player(b.myId()); bool stillDead = pb2 && !pb2->alive;
+        pump(3.2f); b.sendRespawn(); pump(0.6f);
+        pb2 = a.player(b.myId()); bool back = pb2 && pb2->alive && pb2->health == 100;
+        std::printf("[22d] abate: eventos de abate a=%d b=%d c=%d (esperado 1 cada) | b morto no snapshot=%d | respawn cedo recusado=%d | respawn apos 3 s ok=%d\n", kills(ea), kills(eb), kills(ec), int(deadSeen), int(stillDead), int(back));
+        CHECK(kills(ea) == 1 && kills(eb) == 1 && kills(ec) == 1 && deadSeen && stillDead && back, "abate/respawn");
+        // tiro visual e saida
+        a.sendShot(1, Vec3(1, 2, 3), Vec3(4, 5, 6)); pump(0.4f);
+        ea.clear(); eb.clear(); ec.clear(); drain(b, eb);
+        bool fx = false; for (auto& e : eb) if (e.type == NetEvent::ShotFx && e.a == a.myId() && std::fabs(e.p1.z - 6) < 0.01f) fx = true;
+        c.disconnect(); pump(1.0f); drain(a, ea);
+        bool left = false; for (auto& e : ea) if (e.type == NetEvent::Left) left = true;
+        std::printf("[22e] efeito de tiro recebido=%d | saida do c avisada=%d | pacotes a: recebidos=%llu enviados=%llu\n", int(fx), int(left), (unsigned long long)a.packetsIn(), (unsigned long long)a.packetsOut());
+        CHECK(fx && left, "tiro visual/saida");
+        // servidor inexistente: falha por tempo esgotado (tempo simulado)
+        NetClient e; e.connect("127.0.0.1", 17999, "X"); for (int i = 0; i < 80 && e.state() == NetClient::State::Connecting; ++i) e.update(0.1f);
+        std::printf("[22f] servidor inexistente: estado=falhou(%d) motivo=timeout(%d)\n", int(e.state() == NetClient::State::Failed), int(e.failReason() == NetClient::kTimeout));
+        CHECK(e.state() == NetClient::State::Failed && e.failReason() == NetClient::kTimeout, "timeout de conexao");
+        a.disconnect(); b.disconnect();
+        std::system("kill $(cat /tmp/rufire_srv.pid) 2>/dev/null");
+    }
+    {   // [23] partida online (Match sem rede): jogador remoto, acerto relatado, dano do servidor, respawn
+        Match m; Player pl;
+        m.beginOnline(w, kRifle, kNoWeapon, pl, 777u);
+        bool okBegin = m.online && !m.botsEnabled && m.bots.empty() && m.phase == Phase::Playing && std::fabs(m.respawnDelay - 3.4f) < 1e-3f && m.health == 100.0f;
+        Bot* rb = m.remoteBot(5, true);
+        bool okRemote = rb && rb->remote && rb->netId == 5 && m.remoteBot(5, false) == rb && m.remoteBot(9, false) == nullptr;
+        // coloca o jogador remoto a 15 m na frente do jogador, em campo aberto, e atira
+        Vec3 pp = pl.pos; float gx = pp.x + 15.0f, gz = pp.z;
+        rb->alive = true; rb->health = 100.0f; rb->body.reset(Vec3(gx, w.groundHeight(gx, gz), gz)); rb->netAi = AnimInput();
+        Vec3 eye = pp + Vec3(0, 1.6f, 0), tgt = rb->body.pos + Vec3(0, 1.25f, 0), dir = normalize(tgt - eye);
+        m.weapon[0] = kRifle; m.mag[0] = 30; m.current = 0;
+        TouchState f; f.fire = true;
+        for (int i = 0; i < 120 && m.netHits.empty(); ++i) m.update(1 / 120.f, f, 0, eye, dir, eye, pl, w);
+        bool okHit = !m.netHits.empty() && m.netHits[0].netId == 5 && m.netHits[0].dmg > 0 && m.netHits[0].weapon == kRifle;
+        const int hitDmg = okHit ? m.netHits[0].dmg : 0;
+        float hpLocal = rb->health;
+        bool okPred = hpLocal >= 1.0f && hpLocal < 100.0f && rb->alive;   // vida so prevista; quem manda e o servidor
+        // dano vindo do servidor + morte + renascer so depois de 3,4 s
+        m.applyServerDamage(40.0f, "Ana");
+        bool okDmg = m.health == 40.0f && m.phase == Phase::Playing;
+        m.applyServerDamage(0.0f, "Ana");
+        bool okDead = m.phase == Phase::Dead && m.health == 0.0f;
+        TouchState jmp; jmp.jump = true;
+        for (int i = 0; i < 60; ++i) m.update(1 / 30.f, jmp, 0, eye, dir, eye, pl, w);   // 2 s: ainda morto
+        bool stillDead = m.phase == Phase::Dead;
+        for (int i = 0; i < 60; ++i) m.update(1 / 30.f, jmp, 0, eye, dir, eye, pl, w);   // 4 s: renasce
+        bool okResp = m.phase == Phase::Playing && m.health == 100.0f;
+        // jogador remoto marcado como ausente nao leva tiro
+        rb->gone = true; rb->alive = false; m.netHits.clear();
+        for (int i = 0; i < 60; ++i) m.update(1 / 120.f, f, 0, eye, dir, eye, pl, w);
+        bool okGone = m.netHits.empty();
+        // nova partida offline limpa o estado online
+        m.initWithLoadout(w, kRifle, kNoWeapon, 3);
+        bool okReset = !m.online && m.botsEnabled && std::fabs(m.respawnDelay - 1.2f) < 1e-3f && m.bots.empty();
+        std::printf("[23] online: inicio=%d remoto=%d acerto relatado=%d (dano %d) vida prevista=%d dano do servidor=%d morte=%d morto aos 2s=%d renasce aos 4s=%d ausente sem tiro=%d reset offline=%d\n",
+                    int(okBegin), int(okRemote), int(okHit), hitDmg, int(okPred), int(okDmg), int(okDead), int(stillDead), int(okResp), int(okGone), int(okReset));
+        CHECK(okBegin && okRemote && okHit && okPred && okDmg && okDead && stillDead && okResp && okGone && okReset, "partida online");
     }
     std::printf(fails ? "RESULTADO: %d FALHAS\n" : "RESULTADO: tudo ok\n", fails);
     return fails ? 1 : 0;

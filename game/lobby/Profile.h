@@ -9,9 +9,10 @@ struct Profile {
     int xp = 0, coins = 0, diamonds = 0;
     int matches = 0, kills = 0, deaths = 0, headshots = 0;
     int loadout[2] = {1, 3};   // WeaponId das duas armas iniciais (padrao: Fuzil + AWM; -1 = nenhuma)
-    int mode = 0;              // 0 BR ranqueado, 1 treino livre, 2 combate total
+    int mode = 0;              // 0 BR ranqueado, 1 treino livre, 2 combate total, 3 online
 
-    static constexpr int kModes = 3;
+    static constexpr int kModes = 4;
+    static bool isOnline(int m) { return m == 3; }
     static const char* modeName(int m);
     static const char* modeSub(int m);
     static int modeBots(int m);

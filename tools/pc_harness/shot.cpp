@@ -10,6 +10,7 @@
 #include <EGL/eglext.h>
 #include <GLES3/gl3.h>
 #include <cstdio>
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include "renderer/Renderer.h"
 #include "world/World.h"
 #include "core/Assets.h"
+#include "net/NetClient.h"
 
 using namespace br;
 
@@ -247,6 +249,63 @@ int main(int argc, char** argv) {
             const char* pn[] = {"lb_armas", "lb_cofre", "lb_personagem", "lb_perfil", "lb_missoes", "lb_loja"};
             for (int i = 0; i < 6; ++i) { gs.lobby().openPanel(ps[i]); lrun(20); lsnap(pn[i]); }
             gs.lobby().openPanel(Lobby::kPanelNone);
+            if (!getenv("ONLINE")) {   // modo ONLINE sem servidor: a tela de carregamento tenta conectar, falha e volta ao lobby com aviso
+                gs.profile().mode = 3; lrun(5); lsnap("lb_online");
+                float jx0 = W * 1500.0f / 1672.0f, jy0 = H * 835.0f / 941.0f;
+                gs.controls().onDown(7, jx0, jy0); gs.controls().onUp(7);
+                int f0 = 0, sh = 0;
+                for (; (gs.loading() || f0 < 2) && f0 < 3000; ++f0) {
+                    gs.update(1.0f / 60.0f); gs.render(); glFinish();
+                    if (f0 == 60) save((outDir + "/ld_online_conectando.png").c_str(), W, H);
+                    (void)sh;
+                }
+                std::fprintf(stderr, "online sem servidor: voltou ao lobby apos %d quadros (%.1f s), inLobby=%d (esperado 1), loading=%d (esperado 0)\n", f0, f0 / 60.0f, int(gs.inLobby()), int(gs.loading()));
+                lrun(10); lsnap("lb_online_falha");
+                gs.profile().mode = 0; lrun(2);
+            }
+            if (getenv("ONLINE")) {   // ponta a ponta: o jogo entra num servidor Node real (127.0.0.1:7777) junto com um 2o cliente
+                NetClient other;
+                other.connect("127.0.0.1", 7777, "Ana");
+                for (int i = 0; i < 60 && other.state() != NetClient::State::Connected; ++i) { other.update(0.02f); usleep(20000); }
+                std::fprintf(stderr, "[E2E] cliente Ana: conectado=%d id=%d\n", int(other.state() == NetClient::State::Connected), other.myId());
+                gs.profile().mode = 3; lrun(3);
+                gs.controls().onDown(7, W * 1500.0f / 1672.0f, H * 835.0f / 941.0f); gs.controls().onUp(7);
+                int f1 = 0;
+                for (; (gs.loading() || f1 < 2) && f1 < 3000; ++f1) { gs.update(1.0f / 60.0f); gs.render(); glFinish(); other.update(1.0f / 60.0f); usleep(4000); }
+                Match& mm = gs.match();
+                std::fprintf(stderr, "[E2E] jogo: carregou em %d quadros, inLobby=%d, online=%d, fase=%d (1=Playing?)\n", f1, int(gs.inLobby()), int(mm.online), int(mm.phase));
+                // Ana fica 9 m na frente da camera do jogador, olhando para ele
+                Vec3 pp = gs.player().pos; float cy = gs.camera().yaw();
+                Vec3 fw(-std::sin(cy), 0, -std::cos(cy)); Vec3 ap = pp + fw * 9.0f; ap.y = gs.world().groundHeight(ap.x, ap.z);
+                auto pumpFrames = [&](int n) { for (int i = 0; i < n; ++i) {
+                    NetSelf ns; ns.pos = ap; ns.yaw = std::atan2(pp.x - ap.x, pp.z - ap.z); ns.weapon = 1; ns.aiming = true; ns.speed = 0.0f;
+                    other.sendState(ns); other.update(1.0f / 60.0f); gs.update(1.0f / 60.0f); gs.render(); usleep(4000); } glFinish(); };
+                pumpFrames(90);
+                Bot* rb = mm.remoteBot(1, false);
+                std::fprintf(stderr, "[E2E] jogador remoto visto no jogo: %d nome='%s' dist=%.1f m vida=%.0f alive=%d\n", int(rb != nullptr), rb ? rb->name.c_str() : "", rb ? std::hypot(rb->body.pos.x - pp.x, rb->body.pos.z - pp.z) : -1.0f, rb ? rb->health : -1.0f, rb ? int(rb->alive) : -1);
+                save((outDir + "/on_match.png").c_str(), W, H);
+                // Ana acerta voce: 30 de dano -> vida 70 vinda do servidor
+                other.sendHit(2, 28, false, 1); pumpFrames(30);
+                std::fprintf(stderr, "[E2E] apos 28 de dano da Ana: vida=%.0f (esperado 72)\n", mm.health);
+                // voce acerta Ana (relato de acerto vai ao servidor): 20 de dano
+                mm.netHits.push_back({1, 20, kRifle, false}); pumpFrames(30);
+                NetEvent ev; int gotDmg = -1, gotHp = -1; while (other.pollEvent(ev)) if (ev.type == NetEvent::Damage) { gotDmg = ev.dmg; gotHp = ev.b; }
+                std::fprintf(stderr, "[E2E] Ana recebeu dano=%d vida nova=%d (esperado 20 e 80)\n", gotDmg, gotHp);
+                // Ana atira: o rastro aparece no jogo
+                other.sendShot(1, ap + Vec3(0, 1.4f, 0), pp + Vec3(0, 1.2f, 0)); size_t tr0 = mm.tracers.size(); pumpFrames(6);
+                std::fprintf(stderr, "[E2E] rastro do tiro da Ana apareceu: %d\n", int(mm.tracers.size() > tr0 || !mm.tracers.empty()));
+                // Ana elimina voce (3 acertos de 28: 72 -> 44 -> 16 -> 0)
+                for (int k = 0; k < 3; ++k) { usleep(250000); other.sendHit(2, 28, false, 1); pumpFrames(20); }
+                std::fprintf(stderr, "[E2E] apos 3 acertos: fase=%d (esperado Dead=%d) vida=%.0f\n", int(mm.phase), int(Phase::Dead), mm.health);
+                save((outDir + "/on_dead.png").c_str(), W, H);
+                // sair da partida: Ana ve a saida
+                gs.controls().onDown(5, 0, 0); gs.controls().onUp(5);   // nada: so garante que o toque nao quebra
+                pumpFrames(3);
+                other.disconnect();
+                gs.profile().mode = 0;
+                std::fprintf(stderr, "[E2E] fim\n");
+                return 0;
+            }
             // toca no JOGAR (canto inferior direito, como na imagem de referencia 1672x941)
             float jx = W * 1500.0f / 1672.0f, jy = H * 835.0f / 941.0f;
             gs.controls().onDown(7, jx, jy); gs.controls().onUp(7);

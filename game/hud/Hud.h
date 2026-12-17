@@ -10,7 +10,7 @@ namespace br {
 // HUD de batalha estilo Free Fire (celular deitado): analogico, botao de tiro grande (e um segundo a esquerda), pulo, agachar,
 // recarregar, mira, pegar item, curar, 2 slots de arma, vida/colete, municao, minimapa, bussola, avisos e modo de edicao
 // (botoes moveis). Apenas desenha; a logica fica em Match e TouchControls.
-struct HudBotLabel { float x, y, health01; int id; float scale; };          // nome + vida do bot (posicao na tela)
+struct HudBotLabel { float x, y, health01; int id; float scale; std::string name; };          // nome + vida do bot (posicao na tela)
 struct HudPop { float x, y; int dmg; bool head; float alpha, scale; };      // numero de dano (cabeca vermelho, corpo amarelo)
 struct HudExtras {
     int scope = 0;           // ScopeType ativo
@@ -19,6 +19,7 @@ struct HudExtras {
     std::vector<HudPop> pops;
     // marcacao do mapa: direcao (rad, 0 = norte) e distancia (m); se aparece na tela, posicao em pixels
     bool hasMarker = false; float markerBearing = 0.0f, markerDist = 0.0f;
+    int pingMs = -1;         // online: latencia (ms); -1 = nao mostra
     bool markerOnScreen = false; float markerSX = 0.0f, markerSY = 0.0f;
 };
 

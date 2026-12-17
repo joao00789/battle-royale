@@ -21,34 +21,61 @@ constexpr float kChuteAlt = 80.0f;   // abre sozinho abaixo disso
 uint32_t hash32(uint32_t x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
 }  // namespace
 
+namespace {
+// segmento o + d*t (0..tmax) contra caixa orientada (paredes, finas): teste de "slabs" no espaco local da caixa
+bool segBox(const Vec3& o, const Vec3& d, float tmax, const BoxCollider& b, float& tHit) {
+    float dx = o.x - b.x, dz = o.z - b.z;
+    float c = std::cos(b.yaw), s = std::sin(b.yaw);
+    float ox = c * dx - s * dz, oz = s * dx + c * dz, vx = c * d.x - s * d.z, vz = s * d.x + c * d.z;
+    float t0 = 0.0f, t1 = tmax;
+    auto slab = [&](float po, float pv, float lo, float hi) {
+        if (std::fabs(pv) < 1e-7f) return po >= lo && po <= hi;
+        float a = (lo - po) / pv, b2 = (hi - po) / pv;
+        if (a > b2) std::swap(a, b2);
+        t0 = std::max(t0, a); t1 = std::min(t1, b2);
+        return t0 <= t1;
+    };
+    if (!slab(ox, vx, -b.hx, b.hx) || !slab(oz, vz, -b.hz, b.hz) || !slab(o.y, d.y, b.y0, b.y1)) return false;
+    tHit = t0;
+    return true;
+}
+// segmento contra cilindro vertical (arvores, pedras)
+bool segCircle(const Vec3& o, const Vec3& d, float tmax, const CircleCollider& c, float& tHit) {
+    float fx = o.x - c.x, fz = o.z - c.z;
+    float a = d.x * d.x + d.z * d.z;
+    float t0, t1;
+    if (a < 1e-9f) { if (fx * fx + fz * fz > c.r * c.r) return false; t0 = 0.0f; t1 = tmax; }
+    else {
+        float bq = fx * d.x + fz * d.z, cq = fx * fx + fz * fz - c.r * c.r, disc = bq * bq - a * cq;
+        if (disc < 0.0f) return false;
+        float sq = std::sqrt(disc);
+        t0 = (-bq - sq) / a; t1 = (-bq + sq) / a;
+        t0 = std::max(t0, 0.0f); t1 = std::min(t1, tmax);
+        if (t0 > t1) return false;
+    }
+    if (std::fabs(d.y) > 1e-7f) {
+        float ya = (c.y0 - o.y) / d.y, yb = (c.y1 - o.y) / d.y;
+        if (ya > yb) std::swap(ya, yb);
+        t0 = std::max(t0, ya); t1 = std::min(t1, yb);
+        if (t0 > t1) return false;
+    } else if (o.y < c.y0 || o.y > c.y1) return false;
+    tHit = t0;
+    return true;
+}
+}  // namespace
+
+// Raio contra o mundo. O terreno e amostrado a cada 0,4 m, mas paredes e troncos sao testados de forma exata em cada trecho
+// (paredes de casa sao mais finas que o passo, entao a amostragem simples deixava a bala atravessar).
 bool raycastWorld(const World& w, const Vec3& o, const Vec3& d, float maxDist, Vec3& hit) {
     const float step = 0.4f;
-    Vec3 prev = o;
-    for (float t = step; t <= maxDist; t += step) {
-        Vec3 p = o + d * t;
-        float th = w.terrainHeight(p.x, p.z);
-        bool hitSomething = p.y < th;
-        if (!hitSomething) {
-            for (int ci : w.nearCircles(p.x, p.z)) {
-                const CircleCollider& c = w.circles()[size_t(ci)];
-                if (p.y < c.y0 || p.y > c.y1) continue;
-                float dx = p.x - c.x, dz = p.z - c.z;
-                if (dx * dx + dz * dz < c.r * c.r) { hitSomething = true; break; }
-            }
-        }
-        if (!hitSomething) {
-            for (int bi : w.nearBoxes(p.x, p.z)) {
-                const BoxCollider& b = w.boxes()[size_t(bi)];
-                if (p.y < b.y0 || p.y > b.y1) continue;
-                float dx = p.x - b.x, dz = p.z - b.z;
-                if (dx * dx + dz * dz > (b.hx + b.hz + 1.0f) * (b.hx + b.hz + 1.0f)) continue;
-                float c = std::cos(b.yaw), s = std::sin(b.yaw);
-                float lx = c * dx - s * dz, lz = s * dx + c * dz;
-                if (std::fabs(lx) < b.hx && std::fabs(lz) < b.hz) { hitSomething = true; break; }
-            }
-        }
-        if (hitSomething) { hit = lerp(prev, p, 0.5f); return true; }
-        prev = p;
+    for (float t = 0.0f; t < maxDist; t += step) {
+        const float seg = std::min(step, maxDist - t);
+        const Vec3 p0 = o + d * t, p1 = o + d * (t + seg), mid = (p0 + p1) * 0.5f;
+        float best = 1e9f, th;
+        if (seg > 0.0f && p1.y < w.terrainHeight(p1.x, p1.z)) best = seg;   // entrou no terreno neste trecho
+        for (int ci : w.nearCircles(mid.x, mid.z)) { if (segCircle(p0, d, seg, w.circles()[size_t(ci)], th)) best = std::min(best, th); }
+        for (int bi : w.nearBoxes(mid.x, mid.z)) { if (segBox(p0, d, seg, w.boxes()[size_t(bi)], th)) best = std::min(best, th); }
+        if (best < 1e8f) { hit = p0 + d * best; return true; }
     }
     hit = o + d * maxDist;
     return false;
@@ -76,6 +103,7 @@ void Match::init(const World& world, bool testLoadout) {
     else { weapon[0] = kPistol; weapon[1] = kNoWeapon; mag[0] = 12; mag[1] = 0; current = 0; reserve = 36; }
     crouching = scoped = prone = false; stance = stanceGoal_ = 0; scopeSel = 0; reloadT_ = -1.0f; feed.clear(); tracers.clear();
     headshots = 0; crosshairRed = false;
+    online = false; respawnDelay = 1.2f; botsEnabled = true; netHits.clear();
     bots.clear(); pops.clear(); hitMarker = hitMarkerHead = 0.0f; hitKill = false; hurtT = 0.0f; assistYaw = assistPitch = 0.0f; fireHeldT_ = deadT_ = 0.0f;
 }
 
@@ -102,6 +130,31 @@ void Match::takeDamage(float d, int attacker) {
         health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false;
         say(attacker >= 0 ? "Bot " + std::to_string(attacker + 1) + " eliminou você" : std::string("Você foi eliminado"));
     }
+}
+
+void Match::beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed) {
+    initWithLoadout(world, w0, w1, 0);
+    online = true; botsEnabled = false; respawnDelay = 3.4f;
+    rng_ ^= seed * 2654435761u + 12345u;
+    bots.clear();
+    respawnPlayer(player, world);   // nasce direto no chao, num ponto livre sorteado (sem aviao)
+    feed.clear();
+    say("Partida online: boa sorte!");
+}
+
+Bot* Match::remoteBot(int netId, bool create) {
+    for (Bot& b : bots) if (b.remote && b.netId == netId && !b.gone) return &b;
+    if (!create) return nullptr;
+    for (Bot& b : bots) if (b.remote && b.gone) { Bot nb; nb.remote = true; nb.netId = netId; nb.id = netId; b = nb; return &b; }   // reaproveita vaga
+    Bot nb; nb.remote = true; nb.netId = netId; nb.id = netId; nb.weapon = kRifle;
+    bots.push_back(nb);
+    return &bots.back();
+}
+
+void Match::applyServerDamage(float newHealth, const std::string& attackerName) {
+    if (phase == Phase::Dead) return;
+    health = newHealth; damageFlash = 1.0f;
+    if (health <= 0.0f) { health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false; say(attackerName + " eliminou você"); }
 }
 
 void Match::leavePlane(const Vec3& camForward) {
@@ -206,7 +259,7 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
             break;
         case Phase::Dead:
             deadT_ += dt;
-            if (in.jump && deadT_ > 1.2f) respawnPlayer(player, world);
+            if (in.jump && deadT_ > respawnDelay) respawnPlayer(player, world);
             break;
     }
     if (phase == Phase::Playing || phase == Phase::Dead) {
@@ -234,12 +287,12 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
     player.speedScale = prone ? 0.25f : crouching ? 0.55f : (aimTimer_ > 0.0f && currentWeapon() != kNoWeapon ? 0.8f : 1.0f);
     float mag01 = std::min(1.0f, std::hypot(in.moveX, in.moveY));
     // CORRER: o botao liga a corrida. Sem analogico = corre sozinho para frente (ate mexer no analogico); com o analogico ja
-    // segurado = corre na direcao dele (soltar o analogico para). Pular, agachar, deitar, atirar ou nadar cancelam.
+    // segurado = corre na direcao dele (soltar o analogico para). Agachar, deitar, atirar ou nadar cancelam; PULAR nao cancela (salta para frente e continua correndo).
     if (in.sprint) {
         sprinting = !sprinting && stance == 0 && !player.swimming();
         sprintAuto_ = mag01 < 0.1f;
     }
-    if (sprinting && (in.jump || in.crouch || in.prone || in.fire || stance != 0 || player.swimming() || (sprintAuto_ ? mag01 > 0.1f : mag01 < 0.1f))) sprinting = false;
+    if (sprinting && (in.crouch || in.prone || in.fire || stance != 0 || player.swimming() || (sprintAuto_ ? mag01 > 0.1f : mag01 < 0.1f))) sprinting = false;
     float mvX = in.moveX, mvY = in.moveY;
     if (sprinting) {
         if (sprintAuto_) { mvX = 0.0f; mvY = 1.0f; }
@@ -321,11 +374,18 @@ void Match::playing(float dt, const TouchState& in, float camYaw, const Vec3& ca
             dir = normalize(dir + Vec3(rnd() - 0.5f, rnd() - 0.5f, rnd() - 0.5f) * (wd.spread * 2.0f * spreadMul));
             float toPlayer = length(player.pos + Vec3(0, 1.2f, 0) - camPos);
             Vec3 origin = camPos + dir * (toPlayer + 0.6f);
-            Vec3 hit;
-            raycastWorld(world, origin, dir, wd.range, hit);
-            float wallDist = length(hit - origin);
+            Vec3 hit, headPos = player.pos + Vec3(0, prone ? 0.35f : (crouching ? 1.0f : 1.5f), 0);
+            float wallDist;
+            Vec3 toO = origin - headPos; float toOLen = length(toO);
+            if (toOLen > 0.05f && raycastWorld(world, headPos, toO * (1.0f / toOLen), toOLen, hit)) {
+                wallDist = 0.0f;   // parede entre a cabeca e o ponto de saida: o tiro bate nela (nao atravessa)
+                origin = headPos;
+            } else {
+                raycastWorld(world, origin, dir, wd.range, hit);
+                wallDist = length(hit - origin);
+            }
             Vec3 botHit;
-            if (shootBots(origin, dir, wd.range, wallDist, wd, botHit)) hit = botHit;
+            if (wallDist > 0.0f && shootBots(origin, dir, wd.range, wallDist, wd, botHit)) hit = botHit;
             tracers.push_back({muzzle, hit, 0.09f});
             firedNow = true;
         }
@@ -458,6 +518,14 @@ bool Match::shootBots(const Vec3& o, const Vec3& d, float range, float wallDist,
     float falloff = wd.range > 300.0f ? 1.0f : 1.0f - 0.35f * (bt / wd.range);
     int dmg = std::max(1, int(wd.damage * falloff * (head ? wd.headMul : 1.0f) + 0.5f));
     endPoint = o + d * bt;
+    if (b.remote) {   // online: o servidor decide a vida; aqui so o efeito e o relato do acerto
+        b.health = std::max(1.0f, b.health - float(dmg));
+        b.hurtT = 0.25f; b.anim.hit();
+        hitMarker = 1.0f; hitMarkerHead = head ? 1.0f : 0.0f; hitKill = false;
+        pops.push_back({endPoint + Vec3(0, 0.15f, 0), dmg, head, 0.95f, (rnd() - 0.5f) * 0.6f});
+        netHits.push_back({b.netId, dmg, int(&wd - kWeaponDefs), head});
+        return true;
+    }
     b.health -= float(dmg);
     b.hurtT = 0.25f; b.anim.hit();
     b.alertT = 8.0f; b.lastSeen = o;   // procura de onde veio o tiro
@@ -571,6 +639,14 @@ void Match::updateBots(float dt, Player& pl, const World& w) {
     const float top = playerTop();
     const Vec3 pChest = pp + Vec3(0, top * 0.7f, 0);
     for (Bot& b : bots) {
+        if (b.remote) {   // jogador online: so animacao (posicao/estado ja foram copiados da rede)
+            AnimInput ai = b.netAi; ai.armed = true; ai.dead = !b.alive;
+            if (!b.alive) b.deadT += dt; else b.deadT = 0.0f;
+            b.hurtT = std::max(0.0f, b.hurtT - dt);
+            b.anim.update(dt, ai);
+            b.muzzleWorld = modelPoint(b.body.pos, b.body.yaw, b.anim.muzzleModel());
+            continue;
+        }
         if (!b.alive) {
             b.deadT += dt; b.respawnT -= dt;
             AnimInput ai; ai.dead = true; ai.armed = true;
