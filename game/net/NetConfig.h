@@ -3,10 +3,11 @@
 
 namespace br {
 
-// Endereco do servidor online. Ordem: arquivo "server.txt" na pasta de dados do app ("host porta" numa linha) e, se nao existir,
-// os padroes abaixo. Para o seu servidor publico, troque kDefaultHost (ou grave server.txt no aparelho).
-constexpr const char* kDefaultHost = "127.0.0.1";   // 127.0.0.1 = servidor rodando no proprio aparelho (Termux) / PC na rede local
-constexpr int kDefaultPort = 7777;
+// Endereco do servidor online. Padrao: servidor publico do RUFIRE via tunel playit.gg
+// (aponta pro servidor rodando no celular do Joao; precisa estar ligado pra ONLINE funcionar).
+// O arquivo "server.txt" na pasta de dados do app ("host porta" numa linha), se existir, sobrescreve o padrao.
+constexpr const char* kDefaultHost = "psychic-vaseline.tun.ply.gg";
+constexpr int kDefaultPort = 25099;
 
 struct ServerAddress { std::string host = kDefaultHost; int port = kDefaultPort; };
 ServerAddress loadServerAddress();
