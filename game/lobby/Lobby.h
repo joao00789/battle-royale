@@ -1,5 +1,6 @@
 #pragma once
 #include <vector>
+#include "lobby/Account.h"
 #include "lobby/Profile.h"
 #include "renderer/UiRenderer.h"
 
@@ -16,7 +17,7 @@ enum LobbyAction { kLobbyNone = 0, kLobbyPlay, kLobbySettings };
 // As coordenadas de referencia sao da imagem 1672 x 941; tudo escala pela altura da tela e gruda nas bordas esquerda/direita.
 class Lobby {
 public:
-    enum Panel { kPanelNone = 0, kShop, kPass, kMissions, kEvents, kVault, kWeapons, kCharacter, kLab, kProfile, kFriends, kGifts, kCalendar, kPanelCount };
+    enum Panel { kPanelNone = 0, kShop, kPass, kMissions, kEvents, kVault, kWeapons, kCharacter, kLab, kProfile, kFriends, kGifts, kCalendar, kRank, kPanelCount };
 
     void resize(int w, int h) { W_ = float(w); H_ = float(h); u_ = H_ / 941.0f; }
     // toque simples; devolve a acao pedida (jogar, abrir ajustes). Mexe no perfil (arma, modo) quando preciso.
@@ -28,6 +29,7 @@ public:
     // onde o personagem 3D fica na tela: pes (px) e pixels por metro (altura de 1,8 m)
     void anchor(float& feetX, float& feetY, float& pxPerMeter) const;
     Panel panel() const { return panel_; }
+    Account& account() { return account_; }
     void openPanel(Panel p) { panel_ = p; }
     int takeEmote() { int e = emote_; emote_ = -1; return e; }   // 0 parar, 1 acenar, 2 dancar; -1 nada
 
@@ -46,6 +48,11 @@ private:
     R clearRect() const;
     R emoteRect(int i) const;
     void drawPanel(UiRenderer& ui, const Profile& prof);
+    void drawProfilePage(UiRenderer& ui, const Profile& prof);
+    void drawRankPage(UiRenderer& ui, const Profile& prof);
+    R profMenuRect(int i) const;
+    R rankTabRect(int i) const;
+    R rankClaimRect() const;
     void panelBox(UiRenderer& ui, const R& r, const char* title);
     void soon(UiRenderer& ui, const R& pr, const char* l1, const char* l2);
 
@@ -53,6 +60,9 @@ private:
     std::vector<Hit> hits_;
     Panel panel_ = kPanelNone;
     int selSlot_ = 0, emote_ = -1, emoteSel_ = 0;
+    int profTab_ = 0;   // aba do perfil: 0 Galeria, 1 Visao Geral, 2 Funcao, 3 Historico, 4 Album, 5 Credibilidade, 6 Desejos
+    int rankTab_ = 0;   // 0 BR, 1 CS
+    Account account_;
     struct Flake { float x, y, v, r, ph; };
     std::vector<Flake> snow_;
     std::string notice_; float noticeT_ = 0.0f;

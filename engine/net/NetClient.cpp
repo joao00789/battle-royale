@@ -13,18 +13,20 @@
 namespace br {
 
 namespace {
-constexpr uint8_t kVer = 1;
+constexpr uint8_t kVer = 2;   // v2: HELLO leva guestId+modo; servidor manda ZONE e KICK
 enum { C_HELLO = 1, C_STATE, C_HIT, C_PING, C_BYE, C_RESPAWN, C_HEAL, C_SHOT };
-enum { S_WELCOME = 101, S_SNAPSHOT, S_ROSTER, S_DAMAGE, S_KILL, S_PONG, S_REJECT, S_SHOT_FX };
+enum { S_WELCOME = 101, S_SNAPSHOT, S_ROSTER, S_DAMAGE, S_KILL, S_PONG, S_REJECT, S_SHOT_FX, S_ZONE, S_KICK };
 
 template <class T> void put(std::vector<uint8_t>& v, T x) { const uint8_t* p = reinterpret_cast<const uint8_t*>(&x); v.insert(v.end(), p, p + sizeof(T)); }
 template <class T> T get(const uint8_t* b) { T x; std::memcpy(&x, b, sizeof(T)); return x; }
 }  // namespace
 
-bool NetClient::connect(const std::string& host, int port, const std::string& name) {
+bool NetClient::connect(const std::string& host, int port, const std::string& name, const std::string& guestId, int mode) {
     close();
     players_.clear(); names_.clear(); knownNames_.clear(); events_.clear(); seenEv_.clear();
     name_ = name.substr(0, 16);
+    guestId_ = guestId.substr(0, 64);
+    mode_ = mode;
     fail_ = kNone; myId_ = 0; token_ = 0; pingMs_ = -1; clock_ = 0.0f; helloT_ = 0.0f; connectT_ = 0.0f; sinceRx_ = 0.0f; stateT_ = 0.0f; pingT_ = 0.0f;
     addrinfo hints{}, *res = nullptr;
     hints.ai_family = AF_INET; hints.ai_socktype = SOCK_DGRAM;
@@ -177,6 +179,22 @@ void NetClient::handle(const uint8_t* b, size_t n) {
             events_.push_back(e);
             break;
         }
+        case S_ZONE: {
+            if (n < 8 + 28) return;
+            NetEvent e; e.type = NetEvent::Zone;
+            e.p0 = Vec3(get<float>(b + 8), 0, get<float>(b + 12)); e.r0 = get<float>(b + 16);
+            e.p1 = Vec3(get<float>(b + 20), 0, get<float>(b + 24)); e.r1 = get<float>(b + 28);
+            if (n >= 8 + 36) { e.zonePhase = b[32]; e.zoneState = b[33]; e.timer = float(get<uint16_t>(b + 34)); e.dps = float(b[36]); }
+            events_.push_back(e);
+            break;
+        }
+        case S_KICK: {
+            NetEvent e; e.type = NetEvent::Kicked;
+            if (n > 9) e.text = std::string(reinterpret_cast<const char*>(b + 9), std::min<size_t>(b[8], n - 9));
+            events_.push_back(e);
+            state_ = State::Failed; fail_ = kFull;
+            break;
+        }
         default: break;
     }
 }
@@ -197,7 +215,10 @@ void NetClient::update(float dt) {
         connectT_ += dt; helloT_ -= dt;
         if (helloT_ <= 0.0f) {
             helloT_ = 0.5f;
-            std::vector<uint8_t> v; put<uint8_t>(v, uint8_t(name_.size())); v.insert(v.end(), name_.begin(), name_.end());
+            std::vector<uint8_t> v;
+            put<uint8_t>(v, uint8_t(name_.size())); v.insert(v.end(), name_.begin(), name_.end());
+            put<uint8_t>(v, uint8_t(guestId_.size())); v.insert(v.end(), guestId_.begin(), guestId_.end());
+            put<uint8_t>(v, uint8_t(mode_));
             sendRaw(C_HELLO, v.data(), v.size());
         }
         if (connectT_ > 5.0f) { state_ = State::Failed; fail_ = kTimeout; }

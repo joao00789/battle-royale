@@ -38,6 +38,7 @@ void GameScene::bootStep() {
         case 6:
             ui_.loadLobbyAssets();
             profile_.load();
+            lobby_.account().ensure(profile_);   // conta convidada: ID do Supabase (ou local temporario)
             controls_.setLobbyMode(inLobby_);
             controls_.loadLayout();  // posicoes salvas dos botoes (pasta gravavel ja definida)
             buildMinimap();
@@ -75,7 +76,7 @@ void GameScene::matchStep() {
     if (online_) {
         switch (loadStage_) {
             case 0:   // abre o soquete e comeca o aperto de mao com o servidor
-                if (!net_.connect(srv_.host, srv_.port, profile_.name)) { abortMatchLoading("Endereço do servidor inválido"); return; }
+                if (!net_.connect(srv_.host, srv_.port, profile_.name, profile_.guestId, Profile::isCs(profile_.mode) ? 1 : 0)) { abortMatchLoading("Endereço do servidor inválido"); return; }
                 loadTarget_ = 0.35f; break;
             case 1:   // espera o WELCOME (updateLoading cuida de timeout/sala cheia)
                 if (net_.state() != NetClient::State::Connected) return;
@@ -192,7 +193,7 @@ bool GameScene::project(const Mat4& m, const Vec3& p, float& x, float& y) const 
 void GameScene::startMatch() {
     profile_.save();
     if (online_) {
-        match_.beginOnline(world_, profile_.loadout[0], profile_.loadout[1], player_, net_.seed() * 31u + uint32_t(net_.myId()) * 7919u + uint32_t(time_ * 1000.0f));
+        match_.beginOnline(world_, profile_.loadout[0], profile_.loadout[1], player_, net_.seed() * 31u + uint32_t(net_.myId()) * 7919u + uint32_t(time_ * 1000.0f), Profile::isCs(profile_.mode));
         camera_.setYaw(std::atan2(player_.pos.x, player_.pos.z));   // olha para o centro da ilha (a camera fica atras: back = (sin yaw, cos yaw))
         netWasDead_ = false; netPrevHealth_ = 100.0f; netPrevKills_ = 0;
     } else {
@@ -211,6 +212,20 @@ void GameScene::startMatch() {
 void GameScene::leaveMatch() {
     if (online_) { net_.disconnect(); online_ = false; match_.online = false; match_.bots.clear(); }
     profile_.onMatchEnd();
+    if (Profile::isRanked(profile_.mode) && match_.matchTime > 5.0f) {
+        bool cs = Profile::isCs(profile_.mode);
+        int total = std::max(match_.alive + match_.kills, 2);
+        int place = match_.placement > 0 ? match_.placement : std::max(1, match_.alive);
+        int pts = cs ? csMatchPoints(match_.kills, place == 1) : brMatchPoints(place, total, match_.kills);
+        if (place == 1) ++profile_.wins;
+        if (!cs && place <= 10) ++profile_.top10;
+        char line[96];
+        std::snprintf(line, sizeof line, "%s #%d · %d abates · +%d pts", cs ? "CS" : "BR", place, match_.kills, pts);
+        profile_.awardRank(cs, pts, line);
+        lobby_.showNotice(std::string(line) + " de patente");
+    } else if (match_.matchTime > 5.0f) {
+        profile_.pushHistory(std::string(Profile::modeName(profile_.mode)) + " · " + std::to_string(match_.kills) + " abates");
+    }
     profile_.save();
     inLobby_ = true; mapOpen_ = false;
     controls_.setMapButton(false);
@@ -274,6 +289,15 @@ void GameScene::netPump(float dt) {
                 if (Bot* b = match_.remoteBot(e.a, false)) b->anim.fire();
                 break;
             }
+            case NetEvent::Zone:
+                match_.applyNetZone(e.p0.x, e.p0.z, e.r0, e.p1.x, e.p1.z, e.r1, e.zonePhase, e.zoneState, e.timer, e.dps);
+                break;
+            case NetEvent::Kicked:
+                lobby_.showNotice(e.text.empty() ? "Removido pelo anti-cheat" : e.text);
+                profile_.credibility = std::max(0, profile_.credibility - 20);
+                profile_.save();
+                leaveMatch();
+                return;
             case NetEvent::Joined: match_.say(net_.nameOf(e.a) + " entrou na partida"); break;
             case NetEvent::Left: match_.say(net_.nameOf(e.a) + " saiu da partida"); break;
         }
@@ -302,6 +326,7 @@ void GameScene::netSend(float dt, bool ran, const Vec3& muzzle) {
 }
 
 void GameScene::updateLobby(float dt) {
+    lobby_.account().ensure(profile_);
     lobby_.update(dt);
     float x, y;
     while (controls_.takeTap(x, y)) {
@@ -489,6 +514,7 @@ void GameScene::renderScene() {
     static const Vec3 tints[kItemTypeCount] = {{0.95f, 0.60f, 0.25f}, {0.95f, 0.30f, 0.25f}, {0.90f, 0.45f, 0.80f}, {0.55f, 0.30f, 0.95f}, {0.98f, 0.88f, 0.30f}, {0.35f, 0.90f, 0.45f}, {0.40f, 0.65f, 1.0f}};
     for (const LootItem& l : match_.loot) if (!l.taken) ex.loot.push_back({l.pos, tints[l.type]});
     for (const Tracer& t : match_.tracers) ex.tracers.push_back({t.a, t.b});
+    if (match_.zone.active) { ex.zone = true; ex.zoneX = match_.zone.cx; ex.zoneZ = match_.zone.cz; ex.zoneR = match_.zone.r; }
     const bool playing = match_.phase == Phase::Playing;
     Vec3 pos = match_.playerPosition(player_);
     CameraParams cp = camera_.params();
@@ -506,6 +532,16 @@ void GameScene::renderScene() {
     ui_.disc(mx, my, 5.0f * dp_, Color{1, 1, 1, 1});
     ui_.disc(mx, my, 5.0f * dp_, Color{0.9f, 0.2f, 0.15f, 1}, 0.45f);
     ui_.disc(mx + std::sin(yaw) * 9.0f * dp_, my + std::cos(yaw) * 9.0f * dp_, 2.6f * dp_, Color{1, 0.9f, 0.2f, 1});
+    if (match_.zone.active) {   // zona segura no minimapa (atual azul, proxima branca)
+        float zx = cx - R + (match_.zone.cx / World::kSize + 0.5f) * 2.0f * R;
+        float zy = cy - R + (match_.zone.cz / World::kSize + 0.5f) * 2.0f * R;
+        float zr = match_.zone.r / World::kSize * 2.0f * R;
+        if (zr < R * 1.6f) ui_.disc(zx, zy, zr, Color{0.35f, 0.65f, 1.0f, 0.95f}, 0.03f);
+        float tx2 = cx - R + (match_.zone.tx / World::kSize + 0.5f) * 2.0f * R;
+        float ty2 = cy - R + (match_.zone.tz / World::kSize + 0.5f) * 2.0f * R;
+        float tr2 = match_.zone.tr / World::kSize * 2.0f * R;
+        ui_.disc(tx2, ty2, tr2, Color{1, 1, 1, 0.9f}, 0.03f);
+    }
     if (match_.hasMarker) {   // marcacao no minimapa + distancia
         Hud::drawPin(ui_, cx - R + (match_.markerX / World::kSize + 0.5f) * 2.0f * R, cy - R + (match_.markerZ / World::kSize + 0.5f) * 2.0f * R, 8.0f * dp_);
         char mb[24]; std::snprintf(mb, sizeof mb, "%d m", int(match_.markerDistance(pos) + 0.5f));

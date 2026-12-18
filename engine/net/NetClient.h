@@ -20,11 +20,15 @@ struct NetPlayer {
 };
 
 struct NetEvent {
-    enum Type { Damage, Kill, ShotFx, Joined, Left } type = Damage;
+    enum Type { Damage, Kill, ShotFx, Joined, Left, Zone, Kicked } type = Damage;
     int a = 0;                   // Damage: atacante | Kill: matador | ShotFx: atirador | Joined/Left: id
     int b = 0;                   // Damage: vida nova | Kill: vitima
     int dmg = 0, head = 0, weapon = 0;
     Vec3 p0, p1;                 // ShotFx: origem e ponto final
+    // Zone: circulo atual (p0.x,p0.z,r0) e alvo (p1.x,p1.z,r1)
+    float r0 = 0, r1 = 0, timer = 0, dps = 0;
+    int zonePhase = 0, zoneState = 0;
+    std::string text;            // Kicked: motivo
 };
 
 struct NetSelf {
@@ -39,7 +43,7 @@ public:
     enum Fail { kNone = 0, kFull = 1, kVersion = 2, kTimeout = 3, kResolve = 4, kSocket = 5 };
     ~NetClient() { close(); }
 
-    bool connect(const std::string& host, int port, const std::string& name);   // false: nao resolveu/abriu o soquete
+    bool connect(const std::string& host, int port, const std::string& name, const std::string& guestId = "", int mode = 0);
     void disconnect();                                                           // avisa o servidor (BYE) e fecha
     void update(float dt);                                                       // chamar todo quadro
 
@@ -74,7 +78,7 @@ private:
     int fd_ = -1, fail_ = kNone, myId_ = 0, maxPlayers_ = 0, pingMs_ = -1, myKills_ = 0;
     uint32_t token_ = 0, seed_ = 0;
     uint8_t addr_[16] = {};            // sockaddr_in (opaco)
-    std::string name_;
+    std::string name_, guestId_; int mode_ = 0;
     float clock_ = 0.0f, helloT_ = 0.0f, connectT_ = 0.0f, sinceRx_ = 0.0f, stateT_ = 0.0f, pingT_ = 0.0f;
     uint16_t seq_ = 0;
     std::map<int, NetPlayer> players_;

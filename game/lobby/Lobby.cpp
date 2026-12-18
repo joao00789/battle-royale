@@ -40,7 +40,21 @@ void Lobby::buildHits() {
 
 Lobby::R Lobby::panelRect() const {
     if (panel_ == kCharacter) return {W_ * 0.60f, H_ * 0.10f, W_ * 0.38f, H_ * 0.70f};
+    if (panel_ == kProfile) return {W_ * 0.02f, H_ * 0.05f, W_ * 0.96f, H_ * 0.90f};   // pagina de perfil (menu + personagem + cartao)
+    if (panel_ == kRank) return {W_ * 0.06f, H_ * 0.06f, W_ * 0.88f, H_ * 0.88f};      // pagina de patente BR/CS
     return {W_ * 0.13f, H_ * 0.09f, W_ * 0.74f, H_ * 0.80f};
+}
+Lobby::R Lobby::profMenuRect(int i) const {
+    R pr = panelRect();
+    return {pr.x + 16 * u_, pr.y + 96 * u_ + float(i) * 74 * u_, 300 * u_, 62 * u_};
+}
+Lobby::R Lobby::rankTabRect(int i) const {
+    R pr = panelRect();
+    return {pr.x + 26 * u_ + float(i) * 300 * u_, pr.y + 18 * u_, 280 * u_, 54 * u_};
+}
+Lobby::R Lobby::rankClaimRect() const {
+    R pr = panelRect();
+    return {pr.x + pr.w - 330 * u_, pr.y + pr.h - 92 * u_, 290 * u_, 64 * u_};
 }
 Lobby::R Lobby::closeRect() const { R p = panelRect(); return {p.x + p.w - 56 * u_, p.y + 10 * u_, 46 * u_, 46 * u_}; }
 Lobby::R Lobby::weaponCard(int i) const {
@@ -90,6 +104,46 @@ int Lobby::tap(float x, float y, Profile& prof) {
             }
             for (int s = 0; s < 2; ++s) if (slotRect(s).in(x, y)) selSlot_ = s;
             if (clearRect().in(x, y)) { prof.loadout[1] = -1; selSlot_ = 0; prof.save(); }
+        } else if (panel_ == kProfile) {
+            for (int i = 0; i < 7; ++i) if (profMenuRect(i).in(x, y)) profTab_ = i;
+            R pr = panelRect();
+            if (profTab_ == 2) {   // Funcao: conta, nome, frase, Google
+                R nameR{pr.x + 360 * u_, pr.y + 300 * u_, 420 * u_, 58 * u_};
+                R phraseR{pr.x + 360 * u_, pr.y + 378 * u_, 420 * u_, 58 * u_};
+                R googleR{pr.x + 360 * u_, pr.y + 456 * u_, 420 * u_, 58 * u_};
+                static const char* names[] = {"Jogador RUFIRE", "Coringa B13", "Lobo Solitário", "Mestre da Mira", "Rei da Zona", "Sombra Ninja"};
+                static const char* phrases[] = {"Sem medo, só mira.", "A zona não me pega.", "Um tiro, um abate.", "Rumo à Elite!", "Jogo limpo, mira firme."};
+                if (nameR.in(x, y)) {
+                    int cur = -1; for (int i = 0; i < 6; ++i) if (prof.name == names[i]) cur = i;
+                    prof.name = names[(cur + 1) % 6]; prof.save();
+                }
+                if (phraseR.in(x, y)) {
+                    int cur = -1; for (int i = 0; i < 5; ++i) if (prof.phrase == phrases[i]) cur = i;
+                    prof.phrase = phrases[(cur + 1) % 5]; prof.save();
+                }
+                if (googleR.in(x, y)) {
+                    std::string err;
+                    if (account_.beginGoogleLink(prof, err)) showNotice("Abrindo login com Google...");
+                    else showNotice(err);
+                }
+            }
+            if (profTab_ == 6) {   // Lista de desejos: marca/desmarca
+                for (int i = 0; i < 6; ++i) {
+                    R r{pr.x + 360 * u_, pr.y + 150 * u_ + float(i) * 72 * u_, 560 * u_, 60 * u_};
+                    if (r.in(x, y)) { prof.wishlist ^= (1 << i); prof.save(); }
+                }
+            }
+        } else if (panel_ == kRank) {
+            for (int i = 0; i < 2; ++i) if (rankTabRect(i).in(x, y)) rankTab_ = i;
+            if (rankClaimRect().in(x, y)) {
+                int pts = rankTab_ == 0 ? prof.brPoints : prof.csPoints;
+                int& claimed = rankTab_ == 0 ? prof.claimedBr : prof.claimedCs;
+                int got = 0;
+                for (int i = 0; i < kRankRewardCount; ++i)
+                    if (pts >= kRankRewardPoints[i] && !(claimed & (1 << i))) { claimed |= (1 << i); got += kRankRewardCoins[i]; }
+                if (got > 0) { prof.coins += got; prof.save(); showNotice("Recompensa resgatada: +" + num(got) + " moedas"); }
+                else showNotice("Nenhuma recompensa para resgatar ainda");
+            }
         } else if (panel_ == kCharacter) {
             for (int i = 0; i < 3; ++i) if (emoteRect(i).in(x, y)) { emote_ = i == 0 ? 1 : (i == 1 ? 2 : 0); emoteSel_ = i; }
         }
@@ -100,7 +154,8 @@ int Lobby::tap(float x, float y, Profile& prof) {
         switch (h.id) {
             case bPlay: return kLobbyPlay;
             case bGear: return kLobbySettings;
-            case bProfile: case bStats: panel_ = kProfile; break;
+            case bProfile: panel_ = kProfile; break;
+            case bStats: panel_ = kRank; rankTab_ = Profile::isCs(prof.mode) ? 1 : 0; break;
             case bCurrency: case bPlus: case bShop: panel_ = kShop; break;
             case bCalendar: panel_ = kCalendar; break;
             case bGift: case bGiftSmall: panel_ = kGifts; break;
@@ -148,8 +203,10 @@ void Lobby::soon(UiRenderer& ui, const R& pr, const char* l1, const char* l2) {
 }
 
 void Lobby::drawPanel(UiRenderer& ui, const Profile& prof) {
+    if (panel_ == kProfile) { drawProfilePage(ui, prof); return; }
+    if (panel_ == kRank) { drawRankPage(ui, prof); return; }
     R pr = panelRect();
-    static const char* titles[kPanelCount] = {"", "LOJA", "PASSE", "MISSÕES", "EVENTOS", "COFRE", "ARMAS", "PERSONAGEM", "LAB", "PERFIL", "AMIGOS", "PRESENTES", "LOGIN DIÁRIO"};
+    static const char* titles[kPanelCount] = {"", "LOJA", "PASSE", "MISSÕES", "EVENTOS", "COFRE", "ARMAS", "PERSONAGEM", "LAB", "PERFIL", "AMIGOS", "PRESENTES", "LOGIN DIÁRIO", "PATENTE"};
     panelBox(ui, pr, titles[panel_]);
     const float px = pr.x, py = pr.y + 70 * u_;
     switch (panel_) {
@@ -371,7 +428,9 @@ void Lobby::draw(UiRenderer& ui, const Profile& prof, float time) {
         dark(r, 14);
         ui.icon(kIcCrown, r.x + 45 * u_, r.y + 45 * u_, 56 * u_, Color{1.0f, 0.80f, 0.25f, 1});
         ui.text(r.x + 94 * u_, r.y + 14 * u_, 26 * u_, Profile::modeName(prof.mode), kWhite, 0);
-        ui.text(r.x + 94 * u_, r.y + 50 * u_, 22 * u_, Profile::modeSub(prof.mode), Color{1, 1, 1, 0.8f}, 0);
+        ui.text(r.x + 94 * u_, r.y + 50 * u_, 22 * u_, Profile::isRanked(prof.mode)
+            ? rankLabel(Profile::isCs(prof.mode) ? prof.csPoints : prof.brPoints) + " · " + num(Profile::isCs(prof.mode) ? prof.csPoints : prof.brPoints) + " pts"
+            : Profile::modeSub(prof.mode), Color{1, 0.88f, 0.45f, 0.95f}, 0);
         ui.rrect(r.x + 310 * u_, r.y + 14 * u_, 2 * u_, 62 * u_, 1 * u_, Color{1, 1, 1, 0.25f});
         ui.icon(kIcPeople, r.x + 355 * u_, r.y + 47 * u_, 46 * u_, kWhite);
     }
@@ -393,9 +452,216 @@ void Lobby::draw(UiRenderer& ui, const Profile& prof, float time) {
         ctext(r, 78 * u_, "JOGAR", Color{0.10f, 0.07f, 0.04f, 1});
     }
     if (panel_ != kPanelNone) {
-        ui.rrect(0, 0, W_, H_, 0, Color{0, 0, 0, 0.45f});
+        ui.rrect(0, 0, W_, H_, 0, Color{0, 0, 0, panel_ == kProfile ? 0.25f : 0.45f});
         drawPanel(ui, prof);
     }
+}
+
+
+// ============================================================ pagina de perfil
+// Organizacao pedida pelo Joao: menu lateral, personagem 3D do jogo no centro (desenhado atras),
+// cartao do jogador a direita. Sem aba de armas, sem pet/mascote/insignias por enquanto.
+void Lobby::drawProfilePage(UiRenderer& ui, const Profile& prof) {
+    R pr = panelRect();
+    ui.rrect(pr.x, pr.y, pr.w, 76 * u_, 18 * u_, Color{0.05f, 0.06f, 0.13f, 0.92f});
+    ui.text(pr.x + 26 * u_, pr.y + 16 * u_, 40 * u_, "PERFIL", kWhite, 0);
+    ui.text(pr.x + pr.w - 90 * u_, pr.y + 24 * u_, 24 * u_, "RUFIRE", kGold, 2);
+    R c = closeRect();
+    ui.rrect(c.x, c.y, c.w, c.h, 12 * u_, Color{0.85f, 0.2f, 0.22f, 1});
+    ui.text(c.x + c.w * 0.5f, c.y + c.h * 0.5f - 15 * u_, 30 * u_, "X", kWhite, 1, false);
+
+    static const char* menu[7] = {"GALERIA", "VISÃO GERAL", "FUNÇÃO", "HISTÓRICO", "ÁLBUM", "CREDIBILIDADE", "LISTA DE DESEJOS"};
+    for (int i = 0; i < 7; ++i) {
+        R r = profMenuRect(i);
+        bool sel = i == profTab_;
+        ui.rrect(r.x, r.y, r.w, r.h, 10 * u_, sel ? Color{1.0f, 0.78f, 0.08f, 1} : Color{0.05f, 0.06f, 0.13f, 0.88f});
+        ui.text(r.x + 20 * u_, r.y + r.h * 0.5f - 14 * u_, 27 * u_, menu[i], sel ? Color{0.1f, 0.08f, 0.04f, 1} : kWhite, 0, false);
+    }
+    ui.text(pr.x + 20 * u_, pr.y + pr.h - 44 * u_, 20 * u_, "Arraste para girar o personagem", Color{1, 1, 1, 0.75f}, 0);
+
+    // cartao do jogador (direita)
+    R card{pr.x + pr.w - 560 * u_, pr.y + 96 * u_, 540 * u_, pr.h - 130 * u_};
+    ui.rrect(card.x, card.y, card.w, card.h, 18 * u_, Color{0.05f, 0.06f, 0.13f, 0.94f});
+    ui.rrect(card.x, card.y, card.w, card.h, 18 * u_, Color{0.45f, 0.55f, 1.0f, 0.5f}, 2.0f * u_);
+    ui.disc(card.x + 74 * u_, card.y + 74 * u_, 52 * u_, Color{0.9f, 0.6f, 0.65f, 1}, 0.06f);
+    ui.disc(card.x + 74 * u_, card.y + 74 * u_, 48 * u_, Color{0.12f, 0.14f, 0.24f, 1});
+    ui.icon(kIcUser, card.x + 74 * u_, card.y + 74 * u_, 64 * u_, kWhite);
+    ui.text(card.x + 144 * u_, card.y + 30 * u_, 36 * u_, prof.name, kWhite, 0);
+    ui.text(card.x + 144 * u_, card.y + 76 * u_, 24 * u_, "Nível " + num(prof.level()) + "  ·  " + num(prof.xp % 100) + "/100 XP", Color{1, 1, 1, 0.8f}, 0);
+    std::string uid = prof.guestId.empty() ? "(gerando...)" : prof.guestId;
+    if (uid.size() > 26) uid = uid.substr(0, 26) + "...";
+    ui.text(card.x + 28 * u_, card.y + 146 * u_, 21 * u_, "UID: " + uid, Color{1, 1, 1, 0.75f}, 0);
+    ui.text(card.x + 28 * u_, card.y + 178 * u_, 21 * u_, account_.statusText(prof), Color{0.6f, 0.9f, 0.65f, 1}, 0);
+    // patentes BR / CS
+    auto rankBox = [&](float y, const char* title, int pts) {
+        int t = rankTier(pts);
+        Color tc{kRankTiers[t].r, kRankTiers[t].g, kRankTiers[t].b, 1};
+        ui.rrect(card.x + 24 * u_, y, card.w - 48 * u_, 96 * u_, 14 * u_, Color{1, 1, 1, 0.07f});
+        ui.icon(kIcTrophy, card.x + 66 * u_, y + 48 * u_, 56 * u_, tc);
+        ui.text(card.x + 108 * u_, y + 14 * u_, 22 * u_, title, Color{1, 1, 1, 0.8f}, 0);
+        ui.text(card.x + 108 * u_, y + 42 * u_, 32 * u_, rankLabel(pts), tc, 0);
+        ui.text(card.x + card.w - 28 * u_, y + 46 * u_, 24 * u_, num(pts) + " pts", kWhite, 2);
+    };
+    rankBox(card.y + 222 * u_, "BR RANQUEADO", prof.brPoints);
+    rankBox(card.y + 332 * u_, "CS RANQUEADO", prof.csPoints);
+    ui.text(card.x + 28 * u_, card.y + 452 * u_, 25 * u_, "\"" + prof.phrase + "\"", Color{1, 0.88f, 0.45f, 1}, 0);
+    ui.text(card.x + 28 * u_, card.y + card.h - 46 * u_, 21 * u_,
+            "Moedas " + num(prof.coins) + "  ·  Diamantes " + num(prof.diamonds) + "  ·  Credibilidade " + num(prof.credibility),
+            Color{1, 1, 1, 0.8f}, 0);
+
+    // conteudo da aba (centro-esquerda, sem cobrir o personagem todo)
+    float cx = pr.x + 340 * u_, cy = pr.y + 110 * u_;
+    auto line = [&](float y, const std::string& s, float px = 26.0f, Color col = kWhite) { ui.text(cx, y, px * u_, s, col, 0); };
+    switch (profTab_) {
+        case 0: {   // Galeria
+            line(cy, "Galeria do jogador", 34);
+            line(cy + 64 * u_, "Partidas: " + num(prof.matches) + "   Vitórias: " + num(prof.wins));
+            line(cy + 110 * u_, "Top 10: " + num(prof.top10) + "   Abates: " + num(prof.kills));
+            line(cy + 156 * u_, "Patente BR: " + rankLabel(prof.brPoints));
+            line(cy + 202 * u_, "Patente CS: " + rankLabel(prof.csPoints));
+            line(cy + 262 * u_, "Temporada " + num(prof.season), 24, Color{1, 1, 1, 0.75f});
+            break;
+        }
+        case 1: {   // Visao Geral
+            float kd = prof.deaths > 0 ? float(prof.kills) / float(prof.deaths) : float(prof.kills);
+            char kdb[32]; std::snprintf(kdb, sizeof kdb, "K/D: %.2f", kd);
+            line(cy, "Visão geral", 34);
+            line(cy + 64 * u_, "Nível " + num(prof.level()) + " (" + num(prof.xp) + " XP)");
+            line(cy + 110 * u_, kdb);
+            line(cy + 156 * u_, "Mortes: " + num(prof.deaths) + "   Cabeças: " + num(prof.headshots));
+            line(cy + 202 * u_, "Moedas: " + num(prof.coins) + "   Diamantes: " + num(prof.diamonds));
+            break;
+        }
+        case 2: {   // Funcao: conta
+            line(cy, "Conta", 34);
+            line(cy + 56 * u_, account_.statusText(prof), 24, Color{0.6f, 0.9f, 0.65f, 1});
+            line(cy + 96 * u_, "UID: " + uid, 22, Color{1, 1, 1, 0.8f});
+            auto btn = [&](float y, const std::string& s, Color bg) {
+                ui.rrect(cx, y, 420 * u_, 58 * u_, 12 * u_, bg);
+                ui.text(cx + 210 * u_, y + 15 * u_, 25 * u_, s, kWhite, 1, false);
+            };
+            // posicoes casam com os toques em tap()
+            btn(pr.y + 300 * u_, "Trocar nome: " + prof.name, Color{0.16f, 0.22f, 0.40f, 1});
+            btn(pr.y + 378 * u_, "Trocar frase do perfil", Color{0.16f, 0.22f, 0.40f, 1});
+            btn(pr.y + 456 * u_, prof.accountKind == 2 ? "Google vinculado" : "Vincular conta Google", Color{0.75f, 0.25f, 0.20f, 1});
+            line(pr.y + 532 * u_, "Vincular o Google mantém ID,", 21, Color{1, 1, 1, 0.7f});
+            line(pr.y + 562 * u_, "patente e progresso.", 21, Color{1, 1, 1, 0.7f});
+            break;
+        }
+        case 3: {   // Historico
+            line(cy, "Histórico de partidas", 34);
+            if (prof.history.empty()) line(cy + 70 * u_, "Nenhuma partida ainda. Bora jogar!", 25, Color{1, 1, 1, 0.8f});
+            for (size_t i = 0; i < prof.history.size() && i < 8; ++i)
+                line(cy + 66 * u_ + float(i) * 48 * u_, prof.history[i], 24);
+            break;
+        }
+        case 4: {   // Album: conquistas reais pelas estatisticas
+            line(cy, "Álbum de conquistas", 34);
+            struct A { const char* t; bool ok; };
+            A as[6] = {{"Primeiro abate", prof.kills >= 1}, {"10 abates", prof.kills >= 10},
+                       {"Primeira vitória", prof.wins >= 1}, {"Top 10", prof.top10 >= 1},
+                       {"5 tiros na cabeça", prof.headshots >= 5}, {"Patente Ouro (BR)", prof.brPoints >= 320}};
+            for (int i = 0; i < 6; ++i) {
+                float y = cy + 64 * u_ + float(i) * 62 * u_;
+                ui.icon(as[i].ok ? kIcCheck : kIcLock, cx + 24 * u_, y + 16 * u_, 36 * u_,
+                        as[i].ok ? Color{0.45f, 0.9f, 0.5f, 1} : Color{1, 1, 1, 0.4f});
+                line(y, std::string("     ") + as[i].t, 26, as[i].ok ? kWhite : Color{1, 1, 1, 0.55f});
+            }
+            break;
+        }
+        case 5: {   // Credibilidade
+            line(cy, "Credibilidade da conta", 34);
+            ui.rrect(cx, cy + 70 * u_, 460 * u_, 26 * u_, 13 * u_, Color{1, 1, 1, 0.15f});
+            ui.rrect(cx, cy + 70 * u_, std::max(26.0f * u_, 460 * u_ * prof.credibility / 100.0f), 26 * u_, 13 * u_,
+                     prof.credibility >= 80 ? Color{0.4f, 0.85f, 0.5f, 1} : Color{0.95f, 0.5f, 0.2f, 1});
+            line(cy + 112 * u_, num(prof.credibility) + " / 100");
+            line(cy + 170 * u_, "Jogue limpo: o anti-cheat do", 23, Color{1, 1, 1, 0.8f});
+            line(cy + 202 * u_, "servidor pune trapaça e derruba", 23, Color{1, 1, 1, 0.8f});
+            line(cy + 234 * u_, "a credibilidade (e pode banir).", 23, Color{1, 1, 1, 0.8f});
+            break;
+        }
+        default: {   // Lista de desejos
+            line(cy, "Lista de desejos", 34);
+            static const char* items[6] = {"Skin dourada do fuzil", "Roupa ninja", "Paraquedas neon",
+                                           "Emote de dança 2", "Mochila dragão", "Efeito de abate raio"};
+            for (int i = 0; i < 6; ++i) {
+                R r{pr.x + 360 * u_, pr.y + 150 * u_ + float(i) * 72 * u_, 560 * u_, 60 * u_};
+                bool want = (prof.wishlist & (1 << i)) != 0;
+                ui.rrect(r.x, r.y, r.w, r.h, 12 * u_, want ? Color{0.35f, 0.28f, 0.05f, 0.95f} : Color{0.05f, 0.06f, 0.13f, 0.88f});
+                ui.icon(want ? kIcCheck : kIcStar, r.x + 34 * u_, r.y + r.h * 0.5f, 38 * u_, want ? kGold : Color{1, 1, 1, 0.6f});
+                ui.text(r.x + 68 * u_, r.y + r.h * 0.5f - 14 * u_, 26 * u_, items[i], kWhite, 0, false);
+            }
+            break;
+        }
+    }
+}
+
+// ============================================================ pagina de patente (BR / CS)
+void Lobby::drawRankPage(UiRenderer& ui, const Profile& prof) {
+    R pr = panelRect();
+    ui.rrect(pr.x, pr.y, pr.w, pr.h, 22 * u_, kDarkSolid);
+    ui.rrect(pr.x, pr.y, pr.w, pr.h, 22 * u_, Color{0.45f, 0.55f, 1.0f, 0.45f}, 2.0f * u_);
+    static const char* tabs[2] = {"BR RANQUEADO", "CS RANQUEADO"};
+    for (int i = 0; i < 2; ++i) {
+        R r = rankTabRect(i);
+        bool sel = i == rankTab_;
+        ui.rrect(r.x, r.y, r.w, r.h, 12 * u_, sel ? Color{1.0f, 0.78f, 0.08f, 1} : Color{1, 1, 1, 0.10f});
+        ui.text(r.x + r.w * 0.5f, r.y + r.h * 0.5f - 15 * u_, 29 * u_, tabs[i], sel ? Color{0.1f, 0.08f, 0.04f, 1} : kWhite, 1, false);
+    }
+    ui.text(pr.x + pr.w - 110 * u_, pr.y + 30 * u_, 26 * u_, "Temporada " + num(prof.season), Color{1, 1, 1, 0.85f}, 2);
+    R c = closeRect();
+    ui.rrect(c.x, c.y, c.w, c.h, 12 * u_, Color{0.85f, 0.2f, 0.22f, 1});
+    ui.text(c.x + c.w * 0.5f, c.y + c.h * 0.5f - 15 * u_, 30 * u_, "X", kWhite, 1, false);
+
+    int pts = rankTab_ == 0 ? prof.brPoints : prof.csPoints;
+    int claimed = rankTab_ == 0 ? prof.claimedBr : prof.claimedCs;
+    int t = rankTier(pts);
+    Color tc{kRankTiers[t].r, kRankTiers[t].g, kRankTiers[t].b, 1};
+
+    // trilha de patentes (esquerda)
+    for (int i = kRankTierCount - 1; i >= 0; --i) {
+        float y = pr.y + 120 * u_ + float(kRankTierCount - 1 - i) * 78 * u_;
+        bool cur = i == t, reached = pts >= kRankTiers[i].points;
+        Color col{kRankTiers[i].r, kRankTiers[i].g, kRankTiers[i].b, reached ? 1.0f : 0.35f};
+        ui.rrect(pr.x + 26 * u_, y, 360 * u_, 64 * u_, 14 * u_, cur ? Color{1, 1, 1, 0.16f} : Color{1, 1, 1, 0.05f});
+        if (cur) ui.rrect(pr.x + 26 * u_, y, 360 * u_, 64 * u_, 14 * u_, col, 2.5f * u_);
+        ui.icon(kIcTrophy, pr.x + 66 * u_, y + 32 * u_, 44 * u_, col);
+        ui.text(pr.x + 100 * u_, y + 16 * u_, 29 * u_, kRankTiers[i].name, reached ? kWhite : Color{1, 1, 1, 0.5f}, 0);
+        ui.text(pr.x + 366 * u_, y + 20 * u_, 22 * u_, num(kRankTiers[i].points), Color{1, 1, 1, 0.7f}, 2);
+    }
+
+    // patente atual (direita)
+    float rx = pr.x + 450 * u_, rw = pr.w - 500 * u_;
+    ui.text(rx + rw * 0.5f, pr.y + 104 * u_, 30 * u_, rankTab_ == 0 ? "Sua patente no BR" : "Sua patente no CS", Color{1, 1, 1, 0.85f}, 1);
+    ui.icon(kIcTrophy, rx + rw * 0.5f, pr.y + 250 * u_, 190 * u_, tc);
+    ui.text(rx + rw * 0.5f, pr.y + 366 * u_, 52 * u_, rankLabel(pts), tc, 1);
+    std::string stars;
+    for (int i = 0; i < 5; ++i) stars += i < rankStars(pts) ? "* " : "- ";
+    ui.text(rx + rw * 0.5f, pr.y + 430 * u_, 30 * u_, stars, kGold, 1);
+    ui.rrect(rx + 30 * u_, pr.y + 486 * u_, rw - 60 * u_, 24 * u_, 12 * u_, Color{1, 1, 1, 0.15f});
+    ui.rrect(rx + 30 * u_, pr.y + 486 * u_, std::max(24.0f * u_, (rw - 60 * u_) * rankProgress(pts)), 24 * u_, 12 * u_, tc);
+    std::string prog = t + 1 < kRankTierCount
+        ? num(pts) + " / " + num(kRankTiers[t + 1].points) + " pts para " + kRankTiers[t + 1].name
+        : num(pts) + " pts - patente máxima!";
+    ui.text(rx + rw * 0.5f, pr.y + 522 * u_, 25 * u_, prog, kWhite, 1);
+    ui.text(rx + rw * 0.5f, pr.y + 562 * u_, 22 * u_,
+            rankTab_ == 0 ? "Pontos: colocação + abates na partida" : "Pontos: abates + vitória da sala",
+            Color{1, 1, 1, 0.75f}, 1);
+
+    // recompensas da trilha
+    float ry = pr.y + pr.h - 210 * u_;
+    ui.text(pr.x + 26 * u_, ry - 44 * u_, 26 * u_, "Recompensas da temporada", kWhite, 0);
+    for (int i = 0; i < kRankRewardCount; ++i) {
+        float x = pr.x + 26 * u_ + float(i) * 178 * u_;
+        bool ok = pts >= kRankRewardPoints[i], done = (claimed & (1 << i)) != 0;
+        ui.rrect(x, ry, 164 * u_, 104 * u_, 14 * u_, done ? Color{0.15f, 0.35f, 0.18f, 1} : (ok ? Color{0.40f, 0.30f, 0.05f, 1} : Color{1, 1, 1, 0.06f}));
+        ui.icon(done ? kIcCheck : kIcCoin, x + 82 * u_, ry + 36 * u_, 44 * u_, kWhite);
+        ui.text(x + 82 * u_, ry + 62 * u_, 23 * u_, "+" + num(kRankRewardCoins[i]), kGold, 1);
+        ui.text(x + 82 * u_, ry + 88 * u_, 18 * u_, num(kRankRewardPoints[i]) + " pts", Color{1, 1, 1, 0.75f}, 1);
+    }
+    R claim = rankClaimRect();
+    ui.rrect(claim.x, claim.y, claim.w, claim.h, 14 * u_, Color{0.2f, 0.7f, 0.3f, 1});
+    ui.text(claim.x + claim.w * 0.5f, claim.y + claim.h * 0.5f - 15 * u_, 29 * u_, "RESGATAR", kWhite, 1, false);
 }
 
 }  // namespace br

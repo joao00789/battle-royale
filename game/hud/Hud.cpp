@@ -111,6 +111,13 @@ void Hud::drawMap(UiRenderer& ui, float W, float H, float d, const Match& m, con
         ui.disc(toX(m.planePos.x), toY(m.planePos.z), 5.5f * d, Color{1, 0.8f, 0.1f, 1});
         ui.disc(toX(m.planePos.x), toY(m.planePos.z), 5.5f * d, Color{0.3f, 0.2f, 0.0f, 1}, 0.30f);
     }
+    // zona segura: circulo atual (azul) e proximo (branco)
+    if (m.zone.active) {
+        float zx = toX(m.zone.cx), zy = toY(m.zone.cz), zr = m.zone.r / K * L.s;
+        ui.disc(zx, zy, zr, Color{0.35f, 0.65f, 1.0f, 0.95f}, 0.012f);
+        float tx = toX(m.zone.tx), ty = toY(m.zone.tz), tr = m.zone.tr / K * L.s;
+        ui.disc(tx, ty, tr, Color{1, 1, 1, 0.95f}, 0.012f);
+    }
     // marcacao + linha tracejada ate ela
     float px = toX(pp.x), py = toY(pp.z);
     if (m.hasMarker) {
@@ -144,6 +151,10 @@ void Hud::drawMap(UiRenderer& ui, float W, float H, float d, const Match& m, con
     ui.text(L.x + L.s + 28 * d, L.y + 7 * d, 12 * d, "Você", kWhite, 0);
     ui.rrect(L.x + L.s + 14 * d, L.y + 30 * d, 8 * d, 8 * d, 2 * d, Color{0.84f, 0.28f, 0.22f, 1});
     ui.text(L.x + L.s + 28 * d, L.y + 27 * d, 12 * d, "Casas", kWhite, 0);
+    if (m.zone.active) {
+        ui.disc(L.x + L.s + 18 * d, L.y + 50 * d, 5 * d, Color{0.35f, 0.65f, 1.0f, 1}, 0.25f);
+        ui.text(L.x + L.s + 28 * d, L.y + 43 * d, 12 * d, "Zona segura", kWhite, 0);
+    }
 }
 
 void Hud::updateVisibility(TouchControls& tc, const Match& m) {
@@ -201,6 +212,30 @@ void Hud::draw(UiRenderer& ui, const TouchControls& tc, const Match& m, const Pl
             float x = cx + aa / lim * (cw * 0.5f - 14 * d);
             drawPin(ui, x, cy0 + 17 * d, 9.0f * d, std::fabs(a) > lim ? 0.55f : 1.0f);
         }
+    }
+
+    // ---- zona segura: aviso central
+    if (m.zone.active && play) {
+        char zb[96];
+        if (m.zone.playerOutside) std::snprintf(zb, sizeof zb, "FORA DA ZONA! -%d/s", int(m.zone.dps + 0.5f));
+        else if (m.zone.state == 1) std::snprintf(zb, sizeof zb, "Zona encolhendo... %ds", int(m.zone.timer + 0.5f));
+        else if (m.zone.state == 0) std::snprintf(zb, sizeof zb, "Zona encolhe em %ds", int(m.zone.timer + 0.5f));
+        else std::snprintf(zb, sizeof zb, "Zona final!");
+        float zw = ui.textWidth(zb, 14 * d) + 28 * d;
+        Color zc = m.zone.playerOutside ? Color{0.75f, 0.12f, 0.10f, 0.92f} : Color{0.10f, 0.25f, 0.55f, 0.85f};
+        ui.rrect(W * 0.5f - zw * 0.5f, 58 * d, zw, 26 * d, 13 * d, zc);
+        ui.text(W * 0.5f, 63 * d, 14 * d, zb, kWhite, 1, false);
+        if (m.zone.playerOutside) ui.rrect(-14 * d, -14 * d, W + 28 * d, H + 28 * d, 50 * d, Color{0.25f, 0.5f, 1.0f, 0.35f}, 30.0f * d);
+    }
+    // ---- fim de partida (vitoria / colocacao)
+    if (m.matchOver) {
+        ui.rrect(0, 0, W, H, 0, Color{0, 0, 0, 0.35f});
+        const char* big = m.placement == 1 ? "VITÓRIA!" : "FIM DE PARTIDA";
+        ui.text(W * 0.5f, H * 0.30f, 54 * d, big, m.placement == 1 ? Color{1, 0.85f, 0.25f, 1} : kWhite, 1);
+        char pb[64];
+        std::snprintf(pb, sizeof pb, "Colocação #%d  ·  %d abates", m.placement, m.kills);
+        ui.text(W * 0.5f, H * 0.30f + 66 * d, 22 * d, pb, kWhite, 1);
+        ui.text(W * 0.5f, H * 0.30f + 100 * d, 15 * d, "Toque no botão de sair para voltar ao lobby", Color{1, 1, 1, 0.85f}, 1);
     }
 
     // ---- topo direito: FPS e avisos

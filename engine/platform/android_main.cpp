@@ -6,6 +6,7 @@
 #include "core/Assets.h"
 #include "core/Log.h"
 #include "platform/EglContext.h"
+#include "lobby/Account.h"
 #include "scenes/GameScene.h"
 
 namespace {
@@ -57,6 +58,7 @@ void onCmd(android_app* app, int32_t cmd) {
     switch (cmd) {
         case APP_CMD_INIT_WINDOW:
             if (app->window && a->egl.init(app->window) && (br::assets::setAndroidManager(app->activity->assetManager), br::assets::setWritableDir(app->activity->internalDataPath ? app->activity->internalDataPath : "."), a->scene.init())) {
+                br::Account::setJavaVm(app->activity->vm, app->activity->clazz);
                 a->scene.resize(a->egl.width(), a->egl.height(), screenDp(app));
                 a->running = true;
             } else {

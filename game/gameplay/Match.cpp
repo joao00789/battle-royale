@@ -104,6 +104,7 @@ void Match::init(const World& world, bool testLoadout) {
     crouching = scoped = prone = false; stance = stanceGoal_ = 0; scopeSel = 0; reloadT_ = -1.0f; feed.clear(); tracers.clear();
     headshots = 0; crosshairRed = false;
     online = false; respawnDelay = 1.2f; botsEnabled = true; netHits.clear();
+    zone = Zone{}; zoneEnabled = true; respawnAllowed = true; matchOver = false; placement = 0; matchTime = 0.0f;
     bots.clear(); pops.clear(); hitMarker = hitMarkerHead = 0.0f; hitKill = false; hurtT = 0.0f; assistYaw = assistPitch = 0.0f; fireHeldT_ = deadT_ = 0.0f;
 }
 
@@ -114,6 +115,8 @@ void Match::initWithLoadout(const World& world, int w0, int w1, int botCountIn) 
     current = w0 != kNoWeapon ? 0 : 1;
     reserve = 150;
     botCount = botCountIn;
+    botRespawn = botCountIn != 9;          // BR ranqueado (9 bots): quem morre nao volta, colocacao vale
+    respawnAllowed = botCountIn != 9;
 }
 
 float Match::planeProgress() const { return clampf(planeT_ * kPlaneSpeed / length(planeEnd_ - planeStart_), 0.0f, 1.0f); }
@@ -128,13 +131,18 @@ void Match::takeDamage(float d, int attacker) {
     damageFlash = 1.0f;
     if (health <= 0.0f) {
         health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false;
+        placement = botsAlive() + 1;
+        if (!respawnAllowed) matchOver = true;
         say(attacker >= 0 ? "Bot " + std::to_string(attacker + 1) + " eliminou você" : std::string("Você foi eliminado"));
     }
 }
 
-void Match::beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed) {
+void Match::beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed, bool csMode) {
     initWithLoadout(world, w0, w1, 0);
     online = true; botsEnabled = false; respawnDelay = 3.4f;
+    zoneEnabled = !csMode;                 // BR online tem zona (servidor manda); CS e mata-mata sem zona
+    respawnAllowed = csMode;               // BR online: morreu, acabou (colocacao); CS renasce
+    if (zoneEnabled) startZone(world);     // ate o servidor mandar a zona oficial, mostra a local
     rng_ ^= seed * 2654435761u + 12345u;
     bots.clear();
     respawnPlayer(player, world);   // nasce direto no chao, num ponto livre sorteado (sem aviao)
@@ -154,7 +162,7 @@ Bot* Match::remoteBot(int netId, bool create) {
 void Match::applyServerDamage(float newHealth, const std::string& attackerName) {
     if (phase == Phase::Dead) return;
     health = newHealth; damageFlash = 1.0f;
-    if (health <= 0.0f) { health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false; say(attackerName + " eliminou você"); }
+    if (health <= 0.0f) { health = 0.0f; phase = Phase::Dead; deadT_ = 0.0f; scoped = false; placement = botsAlive() + 1; if (!respawnAllowed) matchOver = true; say(attackerName + " eliminou você"); }
 }
 
 void Match::leavePlane(const Vec3& camForward) {
@@ -250,6 +258,7 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
                 phase = Phase::Playing;
                 lastPos_ = land;
                 if (botsEnabled) spawnBots(land, world, botCount);
+                if (zoneEnabled && !zone.active) startZone(world);
                 say("Pouso! Procure armas e itens nas casas");
             }
             break;
@@ -259,12 +268,18 @@ void Match::update(float dt, const TouchState& in, float camYaw, const Vec3& cam
             break;
         case Phase::Dead:
             deadT_ += dt;
-            if (in.jump && deadT_ > respawnDelay) respawnPlayer(player, world);
+            if (respawnAllowed && in.jump && deadT_ > respawnDelay) respawnPlayer(player, world);
             break;
     }
     if (phase == Phase::Playing || phase == Phase::Dead) {
+        matchTime += dt;
+        updateZone(dt, player, world);
         updateBots(dt, player, world);
         alive = (phase == Phase::Dead ? 0 : 1) + botsAlive();
+        if (!matchOver && phase == Phase::Playing && !botRespawn && botsEnabled && botsAlive() == 0 && !bots.empty()) {
+            matchOver = true; placement = 1;
+            say("VITÓRIA! Você foi o último sobrevivente");
+        }
     }
 }
 
@@ -715,6 +730,12 @@ void Match::updateBots(float dt, Player& pl, const World& w) {
             }
         }
         if (b.body.swimming()) { b.goalT = 0.0f; run = false; }
+        if (zone.active && zone.distToEdge(bp) > -10.0f && b.state != 1) {
+            // fora (ou quase fora) da zona segura: corre para dentro dela
+            float a = rnd() * 6.2831853f, rr = zone.tr * 0.55f * rnd();
+            b.goal = Vec3(zone.tx + std::sin(a) * rr, 0, zone.tz + std::cos(a) * rr);
+            mv = Vec3(b.goal.x - bp.x, 0, b.goal.z - bp.z); run = true; sc = 1.0f;
+        }
         // preso? (andou pouco quando devia andar): muda de rumo e pula
         b.stuckT += dt;
         if (b.stuckT > 1.2f) {
@@ -765,6 +786,82 @@ void Match::updateBots(float dt, Player& pl, const World& w) {
         ai.swimming = b.body.swimming(); ai.crouching = b.crouch; ai.aiming = (b.state == 1 && b.sees) || b.aimHold > 0.0f;
         b.anim.update(dt, ai);
     }
+}
+
+
+// ============================================================ zona segura
+namespace {
+// fases: raio alvo (m), espera antes de encolher (s), tempo encolhendo (s), dano/s fora
+struct ZonePhase { float r, wait, shrink, dps; };
+constexpr ZonePhase kZonePhases[] = {
+    {420.0f, 45.0f, 35.0f, 1.0f}, {300.0f, 40.0f, 30.0f, 2.0f}, {205.0f, 35.0f, 28.0f, 3.0f},
+    {140.0f, 32.0f, 25.0f, 5.0f}, {90.0f, 30.0f, 22.0f, 8.0f}, {55.0f, 28.0f, 20.0f, 12.0f},
+    {30.0f, 25.0f, 18.0f, 18.0f}, {12.0f, 22.0f, 15.0f, 25.0f},
+};
+constexpr int kZonePhaseCount = 8;
+}  // namespace
+
+void Match::startZone(const World& world) {
+    Vec3 dc = world.demoCenter();
+    zone.active = true;
+    zone.cx = dc.x; zone.cz = dc.z; zone.r = World::kSize * 0.62f;   // comeca cobrindo a ilha
+    zone.phase = 0; zone.state = 0;
+    zone.timer = kZonePhases[0].wait;
+    zone.dps = kZonePhases[0].dps;
+    float maxOff = std::max(0.0f, zone.r - kZonePhases[0].r) * 0.55f;
+    float a = rnd() * 6.2831853f, d = maxOff * rnd();
+    zone.tx = zone.cx + std::sin(a) * d; zone.tz = zone.cz + std::cos(a) * d; zone.tr = kZonePhases[0].r;
+    say("Zona segura marcada no mapa");
+}
+
+void Match::applyNetZone(float cx, float cz, float r, float tx, float tz, float tr, int phase, int state, float timer, float dps) {
+    zone.active = true; zone.cx = cx; zone.cz = cz; zone.r = r;
+    zone.tx = tx; zone.tz = tz; zone.tr = tr;
+    zone.phase = phase; zone.state = state; zone.timer = timer; zone.dps = dps;
+}
+
+void Match::updateZone(float dt, Player& player, const World& world) {
+    (void)world;
+    if (!zone.active || !zoneEnabled) return;
+    if (!online) {   // offline o cliente manda na zona; online quem manda e o servidor (applyNetZone)
+        if (zone.state == 0) {          // esperando
+            zone.timer -= dt;
+            if (zone.timer <= 0.0f) {
+                zone.state = 1; zone.timer = kZonePhases[zone.phase].shrink;
+                say("A zona segura está encolhendo!");
+            }
+        } else if (zone.state == 1) {   // encolhendo: interpola centro e raio ate o alvo
+            float total = kZonePhases[zone.phase].shrink;
+            float f = dt / std::max(0.01f, zone.timer);
+            zone.cx += (zone.tx - zone.cx) * std::min(1.0f, f);
+            zone.cz += (zone.tz - zone.cz) * std::min(1.0f, f);
+            zone.r += (zone.tr - zone.r) * std::min(1.0f, f);
+            zone.timer -= dt;
+            (void)total;
+            if (zone.timer <= 0.0f) {
+                zone.cx = zone.tx; zone.cz = zone.tz; zone.r = zone.tr;
+                ++zone.phase;
+                if (zone.phase >= kZonePhaseCount) { zone.state = 2; zone.timer = 0.0f; }
+                else {
+                    zone.state = 0; zone.timer = kZonePhases[zone.phase].wait; zone.dps = kZonePhases[zone.phase].dps;
+                    float maxOff = std::max(0.0f, zone.r - kZonePhases[zone.phase].r) * 0.7f;
+                    float a = rnd() * 6.2831853f, d = maxOff * rnd();
+                    zone.tx = zone.cx + std::sin(a) * d; zone.tz = zone.cz + std::cos(a) * d; zone.tr = kZonePhases[zone.phase].r;
+                    say("Nova zona segura marcada");
+                }
+            }
+        }
+        // dano fora da zona: jogador e bots (offline)
+        if (phase == Phase::Playing && zone.distToEdge(player.pos) > 0.0f) takeDamage(zone.dps * dt, -2);
+        for (Bot& b : bots) {
+            if (b.remote || !b.alive) continue;
+            if (zone.distToEdge(b.body.pos) > 0.0f) {
+                b.health -= zone.dps * dt;
+                if (b.health <= 0.0f) { b.alive = false; b.health = 0.0f; b.deadT = 0.0f; b.respawnT = 7.0f; say("Um bot morreu fora da zona"); }
+            }
+        }
+    }
+    zone.playerOutside = phase == Phase::Playing && zone.distToEdge(player.pos) > 0.0f;
 }
 
 }  // namespace br

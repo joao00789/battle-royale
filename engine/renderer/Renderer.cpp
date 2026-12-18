@@ -62,6 +62,20 @@ MeshData makeCanopy() {
     }
     return b.data;
 }
+// parede da zona segura: cilindro aberto de raio 1 e altura 1 (escalado na instancia), azul translucido
+MeshData makeZoneWall() {
+    Builder b;
+    const int seg = 72;
+    for (int i = 0; i < seg; ++i) {
+        float a0 = 6.2831853f * float(i) / float(seg), a1 = 6.2831853f * float(i + 1) / float(seg);
+        Vec3 p0(std::cos(a0), 0, std::sin(a0)), p1(std::cos(a1), 0, std::sin(a1));
+        Vec3 col = (i % 6 == 0) ? Vec3(0.55f, 0.85f, 1.0f) : Vec3(0.25f, 0.55f, 1.0f);
+        uint32_t i0 = b.vertex(p0, p0, col), i1 = b.vertex(p1, p1, col);
+        uint32_t i2 = b.vertex(p1 + Vec3(0, 1, 0), p1, col), i3 = b.vertex(p0 + Vec3(0, 1, 0), p0, col);
+        b.tri(i0, i1, i2); b.tri(i0, i2, i3);
+    }
+    return b.data;
+}
 }  // namespace
 
 Renderer::Uniforms Renderer::locate(const Shader& s) {
@@ -107,6 +121,7 @@ bool Renderer::initStage(const World& world, Quality quality, int stage) {
     lootMesh_.upload(makeCrate());
     beamMesh_.upload(makeBeam());
     canopyMesh_.upload(makeCanopy());
+    zoneMesh_.upload(makeZoneWall());
     {
         std::vector<MeshData> parts;
         if (models::loadPlaneParts(parts) && parts.size() >= 5) {
@@ -144,11 +159,11 @@ void Renderer::shutdown() {
     vegetation_.shutdown();
     terrain_.shutdown();
     sky_.shutdown();
-    playerMesh_.destroy(); shadowMesh_.destroy(); lootMesh_.destroy(); beamMesh_.destroy(); canopyMesh_.destroy(); planeBody_.destroy();
+    playerMesh_.destroy(); shadowMesh_.destroy(); lootMesh_.destroy(); beamMesh_.destroy(); canopyMesh_.destroy(); planeBody_.destroy(); zoneMesh_.destroy();
     for (Mesh& m : planeProp_) m.destroy();
     for (InstanceBuffer& b : planeInst_) b.destroy();
     canopyInst_.destroy(); lootInst_.destroy(); beamInst_.destroy();
-    playerInst_.destroy(); shadowInst_.destroy();
+    playerInst_.destroy(); shadowInst_.destroy(); zoneInst_.destroy();
 }
 
 void Renderer::resize(int width, int height) {
@@ -292,12 +307,20 @@ void Renderer::render(const CameraParams& camIn, const Vec3& playerPos, float pl
 
     // sombra circular sob o jogador (nao quando nada: o chao esta no fundo da agua)
     const bool playerShadow = !(swimming || !showPlayer || (ex && ex->canopy > 0.0f));
-    if (!playerShadow && (!ex || ex->bots.empty())) return;
+    if (!playerShadow && (!ex || (ex->bots.empty() && !ex->zone))) return;
     prop_.use();
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glDepthMask(GL_FALSE);
     glDisable(GL_CULL_FACE);
+    if (ex && ex->zone && ex->zoneR > 1.0f) {
+        glUniform1f(pu_.alpha, 0.20f + 0.05f * std::sin(time * 2.2f));
+        Mat4 zm = Mat4::identity();
+        zm.m[0] = ex->zoneR; zm.m[5] = 160.0f; zm.m[10] = ex->zoneR;
+        zm.m[12] = ex->zoneX; zm.m[13] = -10.0f; zm.m[14] = ex->zoneZ;
+        zoneInst_.uploadOne(makeInstance(zm));
+        zoneMesh_.draw(zoneInst_);
+    }
     glUniform1f(pu_.alpha, 0.32f);
     if (playerShadow) {
         float gy = world_->groundHeight(playerPos.x, playerPos.z, playerPos.y);

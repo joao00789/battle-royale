@@ -63,6 +63,23 @@ public:
 
     // marcacao do mapa (um ponto por vez): aparece no mapa grande, no minimapa, na bussola e na tela
     bool hasMarker = false; float markerX = 0.0f, markerZ = 0.0f;
+    // ---- zona segura (safe zone): circulo que encolhe em fases; fora dela toma dano por segundo
+    struct Zone {
+        bool active = false;
+        float cx = 0, cz = 0, r = 900;              // circulo atual
+        float tx = 0, tz = 0, tr = 900;             // proximo circulo (alvo)
+        int phase = 0;                              // fase atual (0 = primeira)
+        int state = 0;                              // 0 esperando, 1 encolhendo, 2 fim
+        float timer = 0;                            // segundos ate encolher / para terminar de encolher
+        float dps = 1.0f;                           // dano por segundo fora da zona
+        bool playerOutside = false;
+        float distToEdge(const Vec3& p) const { return std::hypot(p.x - cx, p.z - cz) - r; }  // >0 = fora
+    } zone;
+    bool zoneEnabled = true;
+    bool respawnAllowed = true;                     // BR ranqueado: false (morreu, acabou; colocacao conta)
+    bool matchOver = false; int placement = 0;      // colocacao final (1 = vitoria) quando acaba/morre
+    float matchTime = 0.0f;
+    void applyNetZone(float cx, float cz, float r, float tx, float tz, float tr, int phase, int state, float timer, float dps);
     void setMarker(float x, float z) { hasMarker = true; markerX = x; markerZ = z; }
     void clearMarker() { hasMarker = false; }
     float markerDistance(const Vec3& from) const { return hasMarker ? std::hypot(markerX - from.x, markerZ - from.z) : 0.0f; }
@@ -110,7 +127,7 @@ public:
     bool online = false;
     float respawnDelay = 1.2f;             // espera para renascer (online: 3,4 s)
     std::vector<NetHit> netHits;           // acertos a relatar ao servidor
-    void beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed);
+    void beginOnline(const World& world, int w0, int w1, Player& player, uint32_t seed, bool csMode = false);
     Bot* remoteBot(int netId, bool create);
     void applyServerDamage(float newHealth, const std::string& attackerName);
     int botsAlive() const;
@@ -138,6 +155,8 @@ private:
     bool computeAssist(float dt, const Vec3& camPos, const Vec3& fwd, Vec3& outDir, const World& world);
     bool shootBots(const Vec3& origin, const Vec3& dir, float range, float wallDist, const WeaponDef& wd, Vec3& endPoint);
     bool validSpot(const World& world, float x, float z) const;
+    void startZone(const World& world);
+    void updateZone(float dt, Player& player, const World& world);
     void playing(float dt, const TouchState& in, float camYaw, const Vec3& camPos, const Vec3& camForward, const Vec3& muzzle, Player& player, const World& world);
     Vec3 planeStart_, planeEnd_;
     int stanceGoal_ = 0; float stanceTimer_ = 0.0f;

@@ -27,6 +27,7 @@ struct SceneExtras {
     std::vector<Beam> tracers;
     struct Bot { Vec3 pos; float yaw; const Animator* anim; Vec3 tint; };   // bots (cada um com o proprio esqueleto)
     std::vector<Bot> bots;
+    bool zone = false; float zoneX = 0, zoneZ = 0, zoneR = 0;   // parede translucida da zona segura
 };
 
 class Renderer {
@@ -69,11 +70,11 @@ private:
     LeafParticles leaves_;
     CharacterRenderer character_;
     float lastTime_ = -1.0f;
-    Mesh playerMesh_, shadowMesh_, lootMesh_, beamMesh_, canopyMesh_, planeBody_, planeProp_[4];
+    Mesh playerMesh_, shadowMesh_, lootMesh_, beamMesh_, canopyMesh_, planeBody_, planeProp_[4], zoneMesh_;
     Vec3 propPivot_[4];
     bool planeOk_ = false;
     InstanceBuffer planeInst_[5], canopyInst_, lootInst_, beamInst_;
-    InstanceBuffer playerInst_, shadowInst_;
+    InstanceBuffer playerInst_, shadowInst_, zoneInst_;
     int width_ = 1, height_ = 1;
 };
 

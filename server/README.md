@@ -1,7 +1,11 @@
-# Servidor RUFIRE (v1) — pequeno e grátis
+# Servidor RUFIRE (v2) — pequeno e grátis
 
 Servidor de partida online do RUFIRE. É **um único arquivo Node.js** (`server.js`), sem dependências, usando **UDP**.
-Aguenta até 10 jogadores por sala (opção `--max`). Protocolo em `PROTOCOLO.md`.
+Aguenta até 10 jogadores por sala (opção `--max`): sala **BR** (zona segura que encolhe,
+sem renascer) e sala **CS** (mata-mata ranqueado, renasce). Inclui **anti-cheat no servidor**
+(velocidade/teleporte, cadência, dano, alcance, ângulo de mira, cura, flood) com kick e ban
+temporário por conta/IP (`bans.json`, registro em `suspects.log`). Protocolo em `PROTOCOLO.md`.
+Contas (convidado/Google) ficam no Supabase: ver `docs/supabase.sql` na raiz do repo.
 
 ## Rodar (qualquer lugar com Node 16+)
 
