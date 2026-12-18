@@ -39,6 +39,8 @@ public:
     void clear(int width, int height, float r, float g, float b);
     void image(int tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, const Color& tint, float radius = 0.0f);
     void icon(int id, float cx, float cy, float size, const Color& tint);
+    // icone de patente (assets/rank/*.png, tier 0..7); false se o PNG nao estiver no pacote
+    bool rankIcon(int tier, float cx, float cy, float size, float alpha = 1.0f);
 
 private:
     void flushText();
@@ -50,6 +52,7 @@ private:
     GLint uScreen_ = -1, uCenter_ = -1, uHalf_ = -1, uMode_ = -1, uColor_ = -1, uRing_ = -1, uAA_ = -1, uTex_ = -1, uExt_ = -1, uRad_ = -1, uUV_ = -1;
     const Texture* texOf(int tex) const { return tex == 0 ? &bg_ : tex == 1 ? &icons_ : tex == 2 ? &loadStart_ : tex == 3 ? &loadMatch_ : tex == 4 ? &logo_ : nullptr; }
     Texture font_, bg_, icons_, loadStart_, loadMatch_, logo_;
+    Texture rank_[8];   // emblemas das patentes (assets/rank/)
     Shader textShader_;
     GLuint textVao_ = 0, textVbo_ = 0;
     std::vector<float> glyphs_;   // texto acumulado (12 floats por letra), desenhado de uma vez em flushText()

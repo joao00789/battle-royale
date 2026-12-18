@@ -124,7 +124,9 @@ bool UiRenderer::init() {
 }
 
 void UiRenderer::shutdown() {
-    font_.destroy(); bg_.destroy(); icons_.destroy(); loadStart_.destroy(); loadMatch_.destroy(); logo_.destroy(); lobbyLoaded_ = 0; textShader_.destroy();
+    font_.destroy(); bg_.destroy(); icons_.destroy(); loadStart_.destroy(); loadMatch_.destroy(); logo_.destroy();
+    for (auto& t : rank_) t.destroy();
+    lobbyLoaded_ = 0; textShader_.destroy();
     if (textVbo_) glDeleteBuffers(1, &textVbo_);
     if (textVao_) glDeleteVertexArrays(1, &textVao_);
     textVbo_ = textVao_ = 0;
@@ -185,6 +187,11 @@ bool UiRenderer::loadLobbyAssets() {
     if (lobbyLoaded_) return lobbyLoaded_ == 2;
     bool ok = bg_.loadImage("lobby_bg.jpg", 1, false);
     ok = icons_.loadImageRGBA("ui_icons.png") && ok;
+    // emblemas de patente: opcionais (se faltarem, a UI usa o trofeu generico)
+    static const char* kRankIcons[8] = {"rank/recruta.png", "rank/combatente.png", "rank/veterano.png",
+                                        "rank/elite.png", "rank/mestre.png", "rank/lendario.png",
+                                        "rank/soberano.png", "rank/imortal.png"};
+    for (int i = 0; i < 8; ++i) rank_[i].loadImageRGBA(kRankIcons[i]);
     lobbyLoaded_ = ok ? 2 : 1;
     return ok;
 }
@@ -222,6 +229,20 @@ void UiRenderer::icon(int id, float cx, float cy, float size, const Color& tint)
     const float cw = 1.0f / 8.0f, ch = 1.0f / 3.0f;
     float u0 = float(id % 8) * cw, v0 = float(id / 8) * ch;
     image(1, cx - size * 0.5f, cy - size * 0.5f, size, size, u0, v0, u0 + cw, v0 + ch, tint, 0.0f);
+}
+
+bool UiRenderer::rankIcon(int tier, float cx, float cy, float size, float alpha) {
+    if (tier < 0 || tier >= 8 || !rank_[tier].valid()) return false;
+    flushText();
+    rank_[tier].bind(0);
+    glUniform1i(uMode_, 7);
+    glUniform2f(uCenter_, cx, cy);
+    glUniform2f(uHalf_, size * 0.5f, size * 0.5f);
+    glUniform4f(uColor_, 1.0f, 1.0f, 1.0f, alpha);
+    glUniform4f(uUV_, 0.0f, 0.0f, 1.0f, 1.0f);
+    glUniform1f(uRad_, 0.0f);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return true;
 }
 
 void UiRenderer::minimap(float cx, float cy, float r, float alpha) {

@@ -112,7 +112,7 @@ int Lobby::tap(float x, float y, Profile& prof) {
                 R phraseR{pr.x + 360 * u_, pr.y + 378 * u_, 420 * u_, 58 * u_};
                 R googleR{pr.x + 360 * u_, pr.y + 456 * u_, 420 * u_, 58 * u_};
                 static const char* names[] = {"Jogador RUFIRE", "Coringa B13", "Lobo Solitário", "Mestre da Mira", "Rei da Zona", "Sombra Ninja"};
-                static const char* phrases[] = {"Sem medo, só mira.", "A zona não me pega.", "Um tiro, um abate.", "Rumo à Elite!", "Jogo limpo, mira firme."};
+                static const char* phrases[] = {"Sem medo, só mira.", "A zona não me pega.", "Um tiro, um abate.", "Rumo ao Imortal!", "Jogo limpo, mira firme."};
                 if (nameR.in(x, y)) {
                     int cur = -1; for (int i = 0; i < 6; ++i) if (prof.name == names[i]) cur = i;
                     prof.name = names[(cur + 1) % 6]; prof.save();
@@ -426,7 +426,9 @@ void Lobby::draw(UiRenderer& ui, const Profile& prof, float time) {
     {
         R r = rectR(1258, 665, 400, 90);
         dark(r, 14);
-        ui.icon(kIcCrown, r.x + 45 * u_, r.y + 45 * u_, 56 * u_, Color{1.0f, 0.80f, 0.25f, 1});
+        if (!Profile::isRanked(prof.mode) ||
+            !ui.rankIcon(rankTier(Profile::isCs(prof.mode) ? prof.csPoints : prof.brPoints), r.x + 45 * u_, r.y + 45 * u_, 76 * u_))
+            ui.icon(kIcCrown, r.x + 45 * u_, r.y + 45 * u_, 56 * u_, Color{1.0f, 0.80f, 0.25f, 1});
         ui.text(r.x + 94 * u_, r.y + 14 * u_, 26 * u_, Profile::modeName(prof.mode), kWhite, 0);
         ui.text(r.x + 94 * u_, r.y + 50 * u_, 22 * u_, Profile::isRanked(prof.mode)
             ? rankLabel(Profile::isCs(prof.mode) ? prof.csPoints : prof.brPoints) + " · " + num(Profile::isCs(prof.mode) ? prof.csPoints : prof.brPoints) + " pts"
@@ -497,7 +499,8 @@ void Lobby::drawProfilePage(UiRenderer& ui, const Profile& prof) {
         int t = rankTier(pts);
         Color tc{kRankTiers[t].r, kRankTiers[t].g, kRankTiers[t].b, 1};
         ui.rrect(card.x + 24 * u_, y, card.w - 48 * u_, 96 * u_, 14 * u_, Color{1, 1, 1, 0.07f});
-        ui.icon(kIcTrophy, card.x + 66 * u_, y + 48 * u_, 56 * u_, tc);
+        if (!ui.rankIcon(t, card.x + 66 * u_, y + 48 * u_, 84 * u_, 1.0f))
+            ui.icon(kIcTrophy, card.x + 66 * u_, y + 48 * u_, 56 * u_, tc);
         ui.text(card.x + 108 * u_, y + 14 * u_, 22 * u_, title, Color{1, 1, 1, 0.8f}, 0);
         ui.text(card.x + 108 * u_, y + 42 * u_, 32 * u_, rankLabel(pts), tc, 0);
         ui.text(card.x + card.w - 28 * u_, y + 46 * u_, 24 * u_, num(pts) + " pts", kWhite, 2);
@@ -560,7 +563,7 @@ void Lobby::drawProfilePage(UiRenderer& ui, const Profile& prof) {
             struct A { const char* t; bool ok; };
             A as[6] = {{"Primeiro abate", prof.kills >= 1}, {"10 abates", prof.kills >= 10},
                        {"Primeira vitória", prof.wins >= 1}, {"Top 10", prof.top10 >= 1},
-                       {"5 tiros na cabeça", prof.headshots >= 5}, {"Patente Ouro (BR)", prof.brPoints >= 320}};
+                       {"5 tiros na cabeça", prof.headshots >= 5}, {"Patente Veterano (BR)", prof.brPoints >= 320}};
             for (int i = 0; i < 6; ++i) {
                 float y = cy + 64 * u_ + float(i) * 62 * u_;
                 ui.icon(as[i].ok ? kIcCheck : kIcLock, cx + 24 * u_, y + 16 * u_, 36 * u_,
@@ -620,29 +623,31 @@ void Lobby::drawRankPage(UiRenderer& ui, const Profile& prof) {
 
     // trilha de patentes (esquerda)
     for (int i = kRankTierCount - 1; i >= 0; --i) {
-        float y = pr.y + 120 * u_ + float(kRankTierCount - 1 - i) * 78 * u_;
+        float y = pr.y + 104 * u_ + float(kRankTierCount - 1 - i) * 62 * u_;
         bool cur = i == t, reached = pts >= kRankTiers[i].points;
         Color col{kRankTiers[i].r, kRankTiers[i].g, kRankTiers[i].b, reached ? 1.0f : 0.35f};
-        ui.rrect(pr.x + 26 * u_, y, 360 * u_, 64 * u_, 14 * u_, cur ? Color{1, 1, 1, 0.16f} : Color{1, 1, 1, 0.05f});
-        if (cur) ui.rrect(pr.x + 26 * u_, y, 360 * u_, 64 * u_, 14 * u_, col, 2.5f * u_);
-        ui.icon(kIcTrophy, pr.x + 66 * u_, y + 32 * u_, 44 * u_, col);
-        ui.text(pr.x + 100 * u_, y + 16 * u_, 29 * u_, kRankTiers[i].name, reached ? kWhite : Color{1, 1, 1, 0.5f}, 0);
-        ui.text(pr.x + 366 * u_, y + 20 * u_, 22 * u_, num(kRankTiers[i].points), Color{1, 1, 1, 0.7f}, 2);
+        ui.rrect(pr.x + 26 * u_, y, 360 * u_, 54 * u_, 14 * u_, cur ? Color{1, 1, 1, 0.16f} : Color{1, 1, 1, 0.05f});
+        if (cur) ui.rrect(pr.x + 26 * u_, y, 360 * u_, 54 * u_, 14 * u_, col, 2.5f * u_);
+        if (!ui.rankIcon(i, pr.x + 62 * u_, y + 27 * u_, 52 * u_, reached ? 1.0f : 0.35f))
+            ui.icon(kIcTrophy, pr.x + 62 * u_, y + 27 * u_, 40 * u_, col);
+        ui.text(pr.x + 98 * u_, y + 13 * u_, 28 * u_, kRankTiers[i].name, reached ? kWhite : Color{1, 1, 1, 0.5f}, 0);
+        ui.text(pr.x + 366 * u_, y + 16 * u_, 22 * u_, num(kRankTiers[i].points), Color{1, 1, 1, 0.7f}, 2);
     }
 
     // patente atual (direita)
     float rx = pr.x + 450 * u_, rw = pr.w - 500 * u_;
     ui.text(rx + rw * 0.5f, pr.y + 104 * u_, 30 * u_, rankTab_ == 0 ? "Sua patente no BR" : "Sua patente no CS", Color{1, 1, 1, 0.85f}, 1);
-    ui.icon(kIcTrophy, rx + rw * 0.5f, pr.y + 250 * u_, 190 * u_, tc);
+    if (!ui.rankIcon(t, rx + rw * 0.5f, pr.y + 242 * u_, 240 * u_, 1.0f))
+        ui.icon(kIcTrophy, rx + rw * 0.5f, pr.y + 250 * u_, 190 * u_, tc);
     ui.text(rx + rw * 0.5f, pr.y + 366 * u_, 52 * u_, rankLabel(pts), tc, 1);
-    std::string stars;
-    for (int i = 0; i < 5; ++i) stars += i < rankStars(pts) ? "* " : "- ";
-    ui.text(rx + rw * 0.5f, pr.y + 430 * u_, 30 * u_, stars, kGold, 1);
+    std::string div = rankIsMax(pts) ? "Patente máxima · só acumula pontos"
+                                     : "Divisão " + std::string(rankDivisionRoman(rankDivision(pts))) + " de V";
+    ui.text(rx + rw * 0.5f, pr.y + 430 * u_, 30 * u_, div, kGold, 1);
     ui.rrect(rx + 30 * u_, pr.y + 486 * u_, rw - 60 * u_, 24 * u_, 12 * u_, Color{1, 1, 1, 0.15f});
     ui.rrect(rx + 30 * u_, pr.y + 486 * u_, std::max(24.0f * u_, (rw - 60 * u_) * rankProgress(pts)), 24 * u_, 12 * u_, tc);
-    std::string prog = t + 1 < kRankTierCount
-        ? num(pts) + " / " + num(kRankTiers[t + 1].points) + " pts para " + kRankTiers[t + 1].name
-        : num(pts) + " pts - patente máxima!";
+    std::string prog = rankIsMax(pts)
+        ? num(pts) + " pts - patente máxima!"
+        : num(pts) + " / " + num(rankNextPoints(pts)) + " pts para " + rankNextLabel(pts);
     ui.text(rx + rw * 0.5f, pr.y + 522 * u_, 25 * u_, prog, kWhite, 1);
     ui.text(rx + rw * 0.5f, pr.y + 562 * u_, 22 * u_,
             rankTab_ == 0 ? "Pontos: colocação + abates na partida" : "Pontos: abates + vitória da sala",
